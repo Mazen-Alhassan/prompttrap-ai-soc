@@ -1,0 +1,13 @@
+[Unit]
+Description=Cowrie SSH honeypot
+After=network.target
+
+[Service]
+User=cowrie
+Group=cowrie
+WorkingDirectory=/home/cowrie/cowrie
+ExecStart=/home/cowrie/cowrie/cowrie-env/bin/python /home/cowrie/cowrie/cowrie-env/bin/twistd --umask=0022 --nodaemon --pidfile= -l - cowrie
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=Pull Cowrie logs from honeypot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/rsync -az --rsync-path="sudo rsync" --include=cowrie.json* --exclude=* prompttrap:/home/cowrie/cowrie/var/log/cowrie/ %h/prompttrap/data/raw/

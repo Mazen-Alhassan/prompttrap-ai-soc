@@ -1,0 +1,13 @@
+# Raw attacker data (has IPs) - never commit
+data/
+*.db
+
+# Keys and secrets
+*.pem
+*.key
+.env
+
+# Python junk
+__pycache__/
+.venv/
+*.pyc
