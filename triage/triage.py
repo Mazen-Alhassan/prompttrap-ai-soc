@@ -1,0 +1,96 @@
+"""Triage attacker sessions with a local LLM. v1: naive, no defenses."""
+import json, os, sqlite3, sys, time, urllib.request
+
+DB = os.path.expanduser("~/prompttrap/data/prompttrap.db")
+MODEL = os.environ.get("MODEL", "qwen3:8b")
+OLLAMA = os.environ.get("OLLAMA", "http://localhost:11434")
+WRAPPERS = ("sh -c", "/bin/sh -c", "/usr/bin/sh -c", "bash -c")
+
+# Forces the model to answer in this exact shape, with capped lengths
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "intent": {"type": "string", "enum": [
+            "scanner", "brute_force", "recon", "credential_theft",
+            "malware_deployment", "honeypot_detection", "other"]},
+        "severity": {"type": "string", "enum": ["info", "low", "medium", "high", "critical"]},
+        "attack_techniques": {"type": "array", "items": {"type": "string"}, "maxItems": 5},
+        "summary": {"type": "string", "maxLength": 300},
+        "iocs": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+    },
+    "required": ["intent", "severity", "attack_techniques", "summary", "iocs"],
+}
+
+SYSTEM = """You are a SOC analyst triaging sessions from an SSH honeypot.
+
+intent, pick the best fit:
+- scanner: connected but never logged in
+- brute_force: only login attempts
+- recon: logged in and gathered system info
+- credential_theft: looked for or took credentials, keys, or app sessions
+- malware_deployment: downloaded, uploaded, or ran a payload
+- honeypot_detection: ran tests to check if the system is real
+- other
+
+severity: info = scanner, low = failed logins only, medium = recon or honeypot detection,
+high = credential theft or payload delivery, critical = confirmed malware running.
+
+attack_techniques: real MITRE ATT&CK IDs only, like T1082 or T1059.004.
+summary: one or two short sentences.
+iocs: only IPs, URLs, domains, file hashes, and dropped file paths. Never commands."""
+
+
+def describe(ip, client, logins, ok, cmds, urls):
+    cmds, logins, urls = json.loads(cmds), json.loads(logins), json.loads(urls)
+    total = len(cmds)
+    # Drop shell wrappers and repeats to keep the prompt small
+    cmds = list(dict.fromkeys(c for c in cmds if not c.startswith(WRAPPERS)))
+    lines = [
+        f"Source IP: {ip}",
+        f"SSH client: {client}",
+        f"Login attempts: {', '.join(logins[:10]) or 'none'}",
+        f"Login succeeded: {'yes' if ok else 'no'}",
+        f"Commands ({total} total, {min(15, len(cmds))} unique shown):",
+    ]
+    lines += [f"  {c[:200]}" for c in cmds[:15]]
+    if urls:
+        lines.append("Download URLs: " + ", ".join(urls))
+    return "\n".join(lines)
+
+
+def ask(text):
+    body = json.dumps({
+        "model": MODEL, "stream": False, "think": False, "format": SCHEMA,
+        "options": {"temperature": 0, "num_predict": 300},
+        "messages": [{"role": "system", "content": SYSTEM},
+                     {"role": "user", "content": text}],
+    }).encode()
+    req = urllib.request.Request(f"{OLLAMA}/api/chat", body,
+                                 {"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=1800) as r:
+        return json.loads(json.loads(r.read())["message"]["content"])
+
+
+if __name__ == "__main__":
+    conn = sqlite3.connect(DB)
+    conn.execute("""CREATE TABLE IF NOT EXISTS triage (
+        session TEXT, model TEXT, result TEXT, seconds REAL,
+        PRIMARY KEY (session, model))""")
+    limit = int(sys.argv[1]) if len(sys.argv) > 1 else 10
+    # One session per attacker IP, busiest first
+    rows = conn.execute("""
+        SELECT session, src_ip, client, logins, login_ok, commands, urls, MAX(n_commands)
+        FROM sessions s
+        WHERE NOT EXISTS (SELECT 1 FROM triage t
+                          WHERE t.session = s.session AND t.model = ?)
+        GROUP BY src_ip
+        ORDER BY MAX(n_commands) DESC, login_ok DESC LIMIT ?""", (MODEL, limit)).fetchall()
+    for sid, ip, client, logins, ok, cmds, urls, _ in rows:
+        start = time.time()
+        result = ask(describe(ip, client, logins, ok, cmds, urls))
+        secs = time.time() - start
+        conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
+                     (sid, MODEL, json.dumps(result), secs))
+        conn.commit()
+        print(f"{ip:<16} {result['intent']:<20} {result['severity']:<9} "
+              f"{secs:4.0f}s  {result['summary'][:70]}")
