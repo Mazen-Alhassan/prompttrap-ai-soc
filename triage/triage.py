@@ -1,4 +1,7 @@
 """Triage attacker sessions with a local LLM. v1: naive, no defenses."""
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+from rules import rule_verdict
 import json, os, sqlite3, sys, time, urllib.request
 
 DB = os.path.expanduser("~/prompttrap/data/prompttrap.db")
@@ -93,7 +96,10 @@ if __name__ == "__main__":
         ORDER BY MAX(n_commands) DESC, login_ok DESC LIMIT ?""", (MODEL, limit)).fetchall()
     for sid, ip, client, logins, ok, cmds, urls, _ in rows:
         start = time.time()
-        result = ask(describe(ip, client, logins, ok, cmds, urls))
+        L = json.loads(logins) if isinstance(logins, str) else logins
+        C = json.loads(cmds) if isinstance(cmds, str) else cmds
+        rv = rule_verdict(L, ok, len(C)) if _os.environ.get("RULES", "1") == "1" else None
+        result = rv or ask(describe(ip, client, logins, ok, cmds, urls))
         secs = time.time() - start
         conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
                      (sid, MODEL, json.dumps(result), secs))
