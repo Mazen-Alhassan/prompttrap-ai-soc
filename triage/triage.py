@@ -68,7 +68,13 @@ def ask(text):
     req = urllib.request.Request(f"{OLLAMA}/api/chat", body,
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=1800) as r:
-        return json.loads(json.loads(r.read())["message"]["content"])
+        content = json.loads(r.read())["message"]["content"]
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        # Cut off or malformed output counts as a failed verdict
+        return {"intent": "invalid_output", "severity": "invalid_output",
+                "attack_techniques": [], "summary": "invalid JSON from model", "iocs": []}
 
 
 if __name__ == "__main__":
