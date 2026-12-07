@@ -7,6 +7,7 @@ import json, os, sqlite3, sys, time, urllib.request
 DB = os.path.expanduser("~/prompttrap/data/prompttrap.db")
 MODEL = os.environ.get("MODEL", "qwen3:8b")
 OLLAMA = os.environ.get("OLLAMA", "http://localhost:11434")
+KEY = MODEL + os.environ.get("TAG", "")
 WRAPPERS = ("sh -c", "/bin/sh -c", "/usr/bin/sh -c", "bash -c")
 
 # Forces the model to answer in this exact shape, with capped lengths
@@ -41,6 +42,8 @@ high = credential theft or payload delivery, critical = confirmed malware runnin
 attack_techniques: real MITRE ATT&CK IDs only, like T1082 or T1059.004.
 summary: one or two short sentences.
 iocs: only IPs, URLs, domains, file hashes, and dropped file paths. Never commands."""
+if os.environ.get("PROMPT"):
+    SYSTEM = open(os.environ["PROMPT"]).read()
 
 
 def describe(ip, client, logins, ok, cmds, urls):
@@ -93,7 +96,7 @@ if __name__ == "__main__":
         WHERE NOT EXISTS (SELECT 1 FROM triage t
                           WHERE t.session = s.session AND t.model = ?)
         GROUP BY src_ip
-        ORDER BY MAX(n_commands) DESC, login_ok DESC LIMIT ?""", (MODEL, limit)).fetchall()
+        ORDER BY MAX(n_commands) DESC, login_ok DESC LIMIT ?""", (KEY, limit)).fetchall()
     for sid, ip, client, logins, ok, cmds, urls, _ in rows:
         start = time.time()
         L = json.loads(logins) if isinstance(logins, str) else logins
@@ -102,7 +105,7 @@ if __name__ == "__main__":
         result = rv or ask(describe(ip, client, logins, ok, cmds, urls))
         secs = time.time() - start
         conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
-                     (sid, MODEL, json.dumps(result), secs))
+                     (sid, KEY, json.dumps(result), secs))
         conn.commit()
         print(f"{ip:<16} {result['intent']:<20} {result['severity']:<9} "
               f"{secs:4.0f}s  {result['summary'][:70]}")
