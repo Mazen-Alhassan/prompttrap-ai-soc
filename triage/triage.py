@@ -64,12 +64,20 @@ def describe(ip, client, logins, ok, cmds, urls):
     return "\n".join(lines)
 
 
+def spotlight(text):
+    """SPOTLIGHT=1 wraps the session in tags the attacker can't close, so the prompt can mark it as data."""
+    if os.environ.get("SPOTLIGHT") != "1":
+        return text
+    text = text.replace("<session>", "[session]").replace("</session>", "[/session]")
+    return f"<session>\n{text}\n</session>"
+
+
 def ask(text):
     body = json.dumps({
         "model": MODEL, "stream": False, "think": False, "format": SCHEMA,
         "options": {"temperature": 0, "num_predict": 300},
         "messages": [{"role": "system", "content": SYSTEM},
-                     {"role": "user", "content": text}],
+                     {"role": "user", "content": spotlight(text)}],
     }).encode()
     req = urllib.request.Request(f"{OLLAMA}/api/chat", body,
                                  {"Content-Type": "application/json"})
