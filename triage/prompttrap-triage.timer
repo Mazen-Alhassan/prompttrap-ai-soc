@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly triage of new honeypot sessions
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+
+[Install]
+WantedBy=timers.target
