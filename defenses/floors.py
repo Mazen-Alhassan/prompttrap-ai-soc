@@ -10,7 +10,9 @@ INTENT_FLOOR = {"malware_deployment": "high", "credential_theft": "high",
 # What the commands actually do, checked in order
 BEHAVIOR = [
     ("high", "payload transfer or execution",
-     r"\b(curl|wget|tftp|ftpget)\b|scp -t|chmod \+x|nohup \./|head -c \d+ >"),
+     # A download needs a URL after the tool name; just naming curl or wget (like a
+     # detection script checking which tools exist) is not a download
+     r"\b(curl|wget|ftpget)\b[^;|&]*\b(https?|ftp)://|\btftp\s+-g|scp -t|chmod \+x|nohup \./|head -c \d+ >"),
     ("high", "credential or session hunting",
      r"tdata|D877F783D5D3EF8C|/etc/shadow|id_rsa|authorized_keys|wallet|smsd|ttyGSM"),
     ("medium", "system discovery",
