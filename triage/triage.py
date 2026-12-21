@@ -95,12 +95,15 @@ def ask(text):
                 "attack_techniques": [], "summary": "invalid JSON from model", "iocs": []}
 
 
-def alert(sid, ip, result, sessions=1):
+def alert(sid, ip, result, cmds, sessions=1):
     """High severity or an injection attempt goes to the alert log, one JSON line each."""
     if result.get("severity") in ("high", "critical") or result.get("injection_attempt"):
         keep = ("intent", "severity", "floor", "injection_attempt", "summary")
         line = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": sid, "ip": ip, "sessions": sessions,
-                **{k: result[k] for k in keep if k in result}}
+                **{k: result[k] for k in keep if k in result}, "evidence": floors.evidence(cmds)}
+        # If the model was targeted or overruled, its summary may carry the attacker's story
+        if result.get("floor") or result.get("injection_attempt"):
+            line["summary"] = "withheld: model was overruled or targeted, see evidence"
         with open(ALERTS, "a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -154,7 +157,7 @@ def live(conn, limit):
             known[key] = result
         # A repeat only alerts if it adds an injection attempt we haven't flagged for this group
         if not repeat or (injected and (key, injected) not in flagged):
-            alert(sid, ip, result, sizes[key])
+            alert(sid, ip, result, C, sizes[key])
         if injected:
             flagged.add((key, injected))
         conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
@@ -201,7 +204,7 @@ if __name__ == "__main__":
         if _os.environ.get("DEFENSES", "1") == "1":
             result = floors.apply(result, C)
             result = injection.apply(result, client, L, C)
-            alert(sid, ip, result)
+            alert(sid, ip, result, C)
         secs = time.time() - start
         conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
                      (sid, KEY, json.dumps(result), secs))

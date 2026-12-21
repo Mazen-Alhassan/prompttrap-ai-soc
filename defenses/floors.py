@@ -31,6 +31,19 @@ def behavior_floor(cmds):
     return None, None
 
 
+def evidence(cmds, limit=3, width=200):
+    """What the attacker really ran: the text that matched a high behavior first, else the first commands."""
+    hits = []
+    for c in cmds:
+        for sev, _, pattern in BEHAVIOR:
+            m = re.search(pattern, c) if sev == "high" else None
+            if m:
+                at = max(0, m.start() - width // 2)
+                hits.append(c[at:at + width])
+                break
+    return list(dict.fromkeys(hits or [c[:width] for c in cmds]))[:limit]
+
+
 def apply(result, cmds):
     """Raise the model's severity to the highest floor that applies. Never lowers it."""
     best = result.get("severity")
