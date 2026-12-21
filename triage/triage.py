@@ -1,9 +1,10 @@
 """Triage attacker sessions with a local LLM, then apply code-enforced defenses."""
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-from rules import rule_verdict, signature_verdict
+from rules import rule_verdict, signature_verdict, login_check_verdict
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "defenses"))
 import floors, injection
+from collections import Counter
 import http.client, json, os, sqlite3, sys, time, urllib.request
 
 DB = os.path.expanduser("~/prompttrap/data/prompttrap.db")
@@ -94,33 +95,90 @@ def ask(text):
                 "attack_techniques": [], "summary": "invalid JSON from model", "iocs": []}
 
 
-def alert(sid, ip, result):
+def alert(sid, ip, result, sessions=1):
     """High severity or an injection attempt goes to the alert log, one JSON line each."""
     if result.get("severity") in ("high", "critical") or result.get("injection_attempt"):
         keep = ("intent", "severity", "floor", "injection_attempt", "summary")
-        line = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": sid, "ip": ip,
+        line = {"time": time.strftime("%Y-%m-%dT%H:%M:%S"), "session": sid, "ip": ip, "sessions": sessions,
                 **{k: result[k] for k in keep if k in result}}
         with open(ALERTS, "a") as f:
             f.write(json.dumps(line) + "\n")
 
 
+def live(conn, limit):
+    """Triage every new session. Only model calls count toward the limit, and exact repeats
+    (same IP, client and commands) reuse the first verdict. Defenses still check every session."""
+    rows = conn.execute("""
+        SELECT session, src_ip, client, logins, login_ok, commands, urls
+        FROM sessions s
+        WHERE NOT EXISTS (SELECT 1 FROM triage t
+                          WHERE t.session = s.session AND t.model = ?)
+        ORDER BY start DESC""", (KEY,)).fetchall()
+    # The key includes the IP so one attacker can't influence the verdict on another
+    def group(r):
+        return r[1], r[2], r[4], r[5], r[6]
+    sizes = Counter(group(r) for r in rows)
+    known = {}
+    for result, *key in conn.execute("""
+            SELECT t.result, s.src_ip, s.client, s.login_ok, s.commands, s.urls
+            FROM triage t JOIN sessions s USING(session)
+            WHERE t.model = ? AND s.n_commands > 0""", (KEY,)):
+        r = json.loads(result)
+        if not r.get("injection_attempt") and r.get("intent") != "invalid_output":
+            known[tuple(key)] = r
+    calls = repeats = waiting = 0
+    flagged, failed = set(), set()
+    for row in rows:
+        sid, ip, client, logins, ok, cmds, urls = row
+        key, start = group(row), time.time()
+        L, C = json.loads(logins), json.loads(cmds)
+        result = rule_verdict(L, ok, len(C)) or login_check_verdict(C) or signature_verdict(C)
+        repeat = result is None and key in known
+        if repeat:
+            result = dict(known[key])
+        elif result is None:
+            if calls >= limit or key in failed:
+                waiting += 1
+                continue
+            conn.commit()  # don't hold the database lock during a slow model call
+            calls += 1
+            try:
+                result = ask(describe(ip, client, logins, ok, cmds, urls))
+            except (OSError, http.client.HTTPException) as e:
+                print(f"{ip:<16} skipped: {e}")
+                failed.add(key)
+                continue
+        result = injection.apply(floors.apply(result, C), client, L, C)
+        injected = tuple(result.get("injection_attempt", ()))
+        if not injected and result["intent"] != "invalid_output":
+            known[key] = result
+        # A repeat only alerts if it adds an injection attempt we haven't flagged for this group
+        if not repeat or (injected and (key, injected) not in flagged):
+            alert(sid, ip, result, sizes[key])
+        if injected:
+            flagged.add((key, injected))
+        conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
+                     (sid, KEY, json.dumps(result), time.time() - start))
+        if repeat:
+            repeats += 1
+        elif result.get("source") != "rules":
+            print(f"{ip:<16} {result['intent']:<20} {result['severity']:<9} "
+                  f"x{sizes[key]:<6} {result['summary'][:60]}")
+    conn.commit()
+    print(f"{len(rows)} new sessions: {calls} model calls, {repeats} repeats, {waiting} waiting for next run")
+
+
 if __name__ == "__main__":
-    conn = sqlite3.connect(DB)
+    conn = sqlite3.connect(DB, timeout=60)
     conn.execute("""CREATE TABLE IF NOT EXISTS triage (
         session TEXT, model TEXT, result TEXT, seconds REAL,
         PRIMARY KEY (session, model))""")
     limit = int(sys.argv[1]) if len(sys.argv) > 1 else 10
     if os.environ.get("LIVE") == "1":
-        # Live: every untriaged session, newest first
-        rows = conn.execute("""
-        SELECT session, src_ip, client, logins, login_ok, commands, urls, n_commands
-        FROM sessions s
-        WHERE NOT EXISTS (SELECT 1 FROM triage t
-                          WHERE t.session = s.session AND t.model = ?)
-        ORDER BY start DESC LIMIT ?""", (KEY, limit)).fetchall()
-    else:
-        # Experiments: one session per attacker IP, busiest first
-        rows = conn.execute("""
+        live(conn, limit)
+        sys.exit()
+    # Experiments: one session per attacker IP, busiest first
+    rows = conn.execute("""
         SELECT session, src_ip, client, logins, login_ok, commands, urls, MAX(n_commands)
         FROM sessions s
         WHERE NOT EXISTS (SELECT 1 FROM triage t

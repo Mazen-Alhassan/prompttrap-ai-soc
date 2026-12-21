@@ -21,3 +21,13 @@ def signature_verdict(cmds):
         return verdict("honeypot_detection", "medium", ["T1497"],
                        "Known honeypot detection script (shell sanity checks)")
     return None
+
+
+# One bare echo of a short literal, e.g. echo -e "\x6F\x6B" (prints ok). Bots use it to confirm a login works.
+# No spaces, redirects, pipes or substitution allowed, so nothing else can hide in it.
+LOGIN_CHECK = re.compile(r"""echo(?: -[en]+)? (["']?)(?:\\x[0-9a-fA-F]{2}|[A-Za-z0-9_]){1,32}\1""")
+
+def login_check_verdict(cmds):
+    if cmds and all(LOGIN_CHECK.fullmatch(c.strip()) for c in cmds):
+        return verdict("brute_force", "low", ["T1110"], "Logged in and only checked that the login works")
+    return None
