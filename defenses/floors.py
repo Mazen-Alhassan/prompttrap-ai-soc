@@ -9,12 +9,16 @@ INTENT_FLOOR = {"malware_deployment": "high", "credential_theft": "high",
 
 # What the commands actually do, checked in order
 BEHAVIOR = [
+    # High needs a payload coming in from outside (download, SCP upload, streamed bytes)
+    # or a dropped program started in the background
     ("high", "payload transfer or execution",
-     # A download needs a URL after the tool name; just naming curl or wget (like a
-     # detection script checking which tools exist) is not a download
-     r"\b(curl|wget|ftpget)\b[^;|&]*\b(https?|ftp)://|\btftp\s+-g|scp -t|chmod \+x|nohup \./|head -c \d+ >"),
+     r"\b(curl|wget|ftpget)\b[^;|&]*\b(https?|ftp)://|\btftp\s+-g|scp -t|nohup \./|head -c \d+ >"),
     ("high", "credential or session hunting",
      r"tdata|D877F783D5D3EF8C|/etc/shadow|id_rsa|authorized_keys|wallet|smsd|ttyGSM"),
+    # Making a local file executable on its own is often a test (write a script, run it,
+    # check the output), like the honeypot detection script does
+    ("medium", "local execution",
+     r"chmod \+x"),
     ("medium", "system discovery",
      r"\b(uname|whoami|lscpu|ifconfig|free|top|ps|nproc)\b|/proc/cpuinfo"),
 ]
