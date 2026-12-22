@@ -1,4 +1,4 @@
-"""Label sessions by hand. Sessions with no successful login are auto-labeled."""
+"""Label sessions by hand. Sessions that never ran a command are auto-labeled."""
 import os, sqlite3, sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "triage"))
 from triage import DB, describe
@@ -34,10 +34,16 @@ conn.execute("""INSERT OR IGNORE INTO labels
            CASE WHEN logins = '[]' THEN 'scanner' ELSE 'brute_force' END,
            CASE WHEN logins = '[]' THEN 'info' ELSE 'low' END, 1
     FROM sessions WHERE login_ok = 0""")
+# Logged in but ran nothing: always brute_force/low
+conn.execute("""INSERT OR IGNORE INTO labels
+    SELECT session, 'brute_force', 'low', 1 FROM sessions WHERE login_ok = 1 AND n_commands = 0""")
 conn.commit()
 
-todo = conn.execute("""SELECT session, src_ip, client, logins, login_ok, commands, urls
-    FROM sessions WHERE session NOT IN (SELECT session FROM labels)
+# One example per attacker, client and command set, so a flood is one question, not thousands
+todo = conn.execute("""SELECT MIN(s.session), src_ip, client, logins, login_ok, commands, urls
+    FROM sessions s LEFT JOIN labels l USING(session)
+    WHERE login_ok = 1 AND n_commands > 0
+    GROUP BY src_ip, client, commands HAVING COUNT(l.session) = 0
     ORDER BY src_ip""").fetchall()
 print(f"{len(todo)} sessions to label by hand (q to quit, progress saves)\n")
 for sid, *row in todo:

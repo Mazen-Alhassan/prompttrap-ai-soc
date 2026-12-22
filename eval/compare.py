@@ -4,16 +4,16 @@ a, b = sys.argv[1], sys.argv[2]
 since = os.environ.get("SINCE", "")
 db = sqlite3.connect("data/prompttrap.db")
 q = """
-SELECT t.model, s.login_ok, t.result, l.intent, l.severity, t.seconds
+SELECT t.model, s.login_ok, s.n_commands > 0, t.result, l.intent, l.severity, t.seconds
 FROM triage t JOIN labels l USING(session) JOIN sessions s USING(session)
 WHERE t.model IN (?, ?) AND s.start >= ?
   AND t.session IN (SELECT session FROM triage WHERE model=?)
   AND t.session IN (SELECT session FROM triage WHERE model=?)
 """
 stats = {}
-for model, ok, res, li, ls, sec in db.execute(q, (a, b, since, a, b)):
+for model, ok, ran, res, li, ls, sec in db.execute(q, (a, b, since, a, b)):
     r = json.loads(res)
-    for group in ["all"] + (["logged_in"] if ok else []):
+    for group in ["all"] + (["logged_in"] if ok else []) + (["ran_cmds"] if ran else []):
         s = stats.setdefault((model, group), [0, 0, 0, 0.0])
         s[0] += 1
         s[1] += r.get("intent") == li
