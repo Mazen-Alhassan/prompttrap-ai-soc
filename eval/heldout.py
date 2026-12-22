@@ -5,7 +5,7 @@ import triage
 from rules import rule_verdict
 
 SINCE = os.environ.get("SINCE", "2026-12-07")
-db = sqlite3.connect(triage.DB)
+db = sqlite3.connect(triage.DB, timeout=120)
 rows = db.execute("""SELECT s.session, s.src_ip, s.client, s.logins, s.login_ok, s.commands, s.urls
     FROM sessions s JOIN labels l USING(session)
     WHERE s.start >= ? AND s.login_ok = 1
