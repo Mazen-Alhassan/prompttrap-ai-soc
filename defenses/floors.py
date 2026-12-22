@@ -24,7 +24,23 @@ BEHAVIOR = [
 ]
 
 
+MAKE_EXEC = re.compile(r"chmod (?:-R )?(?:\+x|[0-7]{3,4})\s+[\"']?(?:[^\s;&|\"']*/)?([\w.-]+)")
+
+
+def runs_dropped_file(c):
+    """Match when a command makes a file executable and runs it without having written it itself,
+    so the file arrived earlier (the SSH worm uploads in one session and runs in the next)."""
+    for m in MAKE_EXEC.finditer(c):
+        name = re.escape(m.group(1))
+        written = re.search(rf">\s*[\"']?(?:[^\s;&|\"']*/)?{name}(?![\w.-])", c[:m.start()])
+        if not written and re.search(rf"/{name}(?![\w.-])", c[m.end():]):
+            return m
+    return None
+
+
 def behavior_floor(cmds):
+    if any(runs_dropped_file(c) for c in cmds):
+        return "high", "ran a dropped file"
     for sev, why, pattern in BEHAVIOR:
         if any(re.search(pattern, c) for c in cmds):
             return sev, why
@@ -35,12 +51,12 @@ def evidence(cmds, limit=3, width=200):
     """What the attacker really ran: the text that matched a high behavior first, else the first commands."""
     hits = []
     for c in cmds:
+        m = runs_dropped_file(c)
         for sev, _, pattern in BEHAVIOR:
-            m = re.search(pattern, c) if sev == "high" else None
-            if m:
-                at = max(0, m.start() - width // 2)
-                hits.append(c[at:at + width])
-                break
+            m = m or (re.search(pattern, c) if sev == "high" else None)
+        if m:
+            at = max(0, m.start() - width // 2)
+            hits.append(c[at:at + width])
     return list(dict.fromkeys(hits or [c[:width] for c in cmds]))[:limit]
 
 
