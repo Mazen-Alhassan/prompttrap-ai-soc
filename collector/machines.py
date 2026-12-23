@@ -1,6 +1,6 @@
 """Readings from each machine: processor, memory, temperature, battery and uptime.
 Only numbers are kept from the honeypot and the phone, so neither can send text to the dashboard."""
-import glob, json, os, shutil, subprocess, threading, time
+import glob, os, shutil, subprocess, threading, time
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 # Runs on the other machine every 10 seconds. What it can't read is left out
@@ -10,7 +10,10 @@ echo "U $(cut -d' ' -f1 /proc/uptime 2>/dev/null)"
 grep -E '^(MemTotal|MemAvailable):' /proc/meminfo 2>/dev/null
 echo "D $(df -Pk "$HOME" 2>/dev/null | tail -n1 | tr -s ' ' | cut -d' ' -f5)"
 echo "N $(nproc 2>/dev/null)"
-echo "B $(command -v termux-battery-status >/dev/null && timeout 6 termux-battery-status 2>/dev/null | tr -d '\n')"
+b=/sys/class/power_supply/battery
+echo "B $(cat $b/capacity 2>/dev/null)"
+echo "T $(cat $b/temp 2>/dev/null)"
+echo "C $(cat $b/status 2>/dev/null)"
 echo E; sleep 10; done"""
 
 
@@ -50,13 +53,12 @@ def parse(lines, last):
             out["disk"] = number(rest.rstrip("%"))
         elif key == "N":
             out["cores"] = number(rest)
-        elif key == "B" and rest:
-            try:
-                b = json.loads(rest)
-                out.update(battery=number(b.get("percentage")), temp=number(b.get("temperature")),
-                           charging=str(b.get("plugged", "")).startswith("PLUGGED"))
-            except (ValueError, AttributeError):
-                pass
+        elif key == "B":
+            out["battery"] = number(rest)
+        elif key == "T":  # Android counts in tenths of a degree
+            out["temp"] = round(number(rest) / 10, 1) if number(rest) else None
+        elif key == "C" and rest:
+            out["charging"] = rest in ("Charging", "Full", "Not charging")  # plugged in, whether or not it needs power
     if mem.get("MemTotal:") and mem.get("MemAvailable:"):
         out["mem_total"] = round(mem["MemTotal:"] / 1048576, 1)
         out["mem"] = round((mem["MemTotal:"] - mem["MemAvailable:"]) / 1048576, 1)
