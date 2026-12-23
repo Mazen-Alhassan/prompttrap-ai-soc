@@ -15,7 +15,7 @@ NAMES = ("Paper Copper Velvet Hollow Static Amber Crooked Silent Salted Rusty Bo
          "Lucky Broken Folded Gilded").split(), ("Lantern Magpie Orchard Compass Anchor Sparrow Teacup Lighthouse Matchbox Beetle Accordion "
          "Umbrella Pigeon Carousel Kettle Pocketwatch Harbor Thimble Weathervane Moth").split()
 CHANGES = [(re.compile(p), r) for p, r in (  # what differs between two runs of the same script
-    (r"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b", "IP"), (r"[A-Za-z0-9+/=]{40,}", "BLOB"), (r"\b[0-9a-f]{8,}\b", "HEX"), (r"\d{3,}", "N"))]
+    (r"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b", "IP"), (r"[A-Za-z0-9+/=]{40,}", "BLOB"), (r"\b[0-9a-f]{8,}\b", "HEX"), (r"\d{3,}", "N"), (r"(?<=busybox )[A-Z]{2,12}\b", "X"))]
 
 
 def loads(text, kind):
@@ -138,7 +138,7 @@ def collect(store, locate, live, payloads=()):
     same_time = {"now": [0, 0, 0, 0], "then": [0, 0, 0, 0]}  # today, and yesterday up to this time of day
     did, techniques, tools, answers = {}, Counter(), Counter(), []
     cases, mine, since, total = {}, 0, None, Counter()
-    ai_today, typed_today = [0, 0], 0
+    ai_today, typed_today, doors, telnet = [0, 0], 0, [0, 0], False  # doors: visits today by SSH and by Telnet
     for sid, ip, start, end, got_in, commands, n, logins, client, red in rows:
         a, b, v = seconds(start), seconds(end), verdicts.get(sid)
         if a is None:
@@ -188,6 +188,8 @@ def collect(store, locate, live, payloads=()):
                 ai_today[0] += 1
                 ai_today[1] += v["tokens_out"] if isinstance(v.get("tokens_out"), int) else 0
         typed_today += (n or 0) if a >= midnight else 0
+        telnet = telnet or client == "Telnet"
+        doors[client == "Telnet"] += a >= midnight
         if now - a < 3 * 3600:
             minutes.add(int(now - a) // 60)
         if a >= first_bin:
@@ -229,7 +231,7 @@ def collect(store, locate, live, payloads=()):
     answers.sort()
     return {"at": round(now * 1000), "from": first_bin * 1000, "bin": BIN * 1000,
             "bins": [[n, high, sid, SEVERITIES[rank] if rank >= 0 else None, head, got_in, lied] for n, high, sid, rank, head, got_in, lied in bins],
-            "today": same_time["now"], "yesterday": same_time["then"] if since and since < midnight - 86400 else None,
+            "doors": doors if telnet else None, "today": same_time["now"], "yesterday": same_time["then"] if since and since < midnight - 86400 else None,
             "week": week, "days": [d.isoformat() for d in days], "did": sorted(([h, n, SEVERITIES[r] if r >= 0 else None] for h, (n, r) in did.items()), key=lambda x: -x[1])[:8],
             "techniques": techniques.most_common(8), "tools": tools.most_common(8), "n_tools": len(tools),
             "ai_today": ai_today, "typed_today": typed_today, "events": store.rows("SELECT COUNT(*) FROM events")[0][0],

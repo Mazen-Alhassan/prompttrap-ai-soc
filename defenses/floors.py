@@ -9,10 +9,12 @@ INTENT_FLOOR = {"malware_deployment": "high", "credential_theft": "high",
 
 # What the commands actually do, checked in order
 BEHAVIOR = [
-    # High needs a payload coming in from outside (download, SCP upload, streamed bytes)
+    # High needs a payload coming in from outside (download, SCP upload, streamed bytes,
+    # or a program typed in as escaped bytes, which is how Telnet bots do it)
     # or a dropped program started in the background
     ("high", "payload transfer or execution",
-     r"\b(curl|wget|ftpget)\b[^;|&]*\b(https?|ftp)://|\btftp\s+-g|scp -t|nohup \./|head -c \d+ >"),
+     r"\b(curl|wget|ftpget)\b[^;|&]*\b((https?|ftp)://|\d{1,3}(\.\d{1,3}){3}\b)|\btftp\b[^;|&]*\s-\w*g\b|scp -t|nohup \./|head -c \d+ >"
+     r"|(\\x7[fF]|\\177|\x7f)(\\x45\\x4[cC]\\x46|\\105\\114\\106|ELF)"),
     ("high", "credential or session hunting",
      r"tdata|D877F783D5D3EF8C|/etc/shadow|id_rsa|authorized_keys|wallet|smsd|ttyGSM"),
     # Making a local file executable on its own is often a test (write a script, run it,

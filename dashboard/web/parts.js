@@ -33,7 +33,7 @@ function visitor(ip) {
   }
   return v && v.visits ? v : null;
 }
-const TOOLS = [[/paramiko/i, 'Python script'], [/^SSH-2\.0-Go\b/, 'Go program'], [/libssh2/i, 'libssh2 program'], [/libssh/i, 'libssh program'], [/PuTTY/i, 'PuTTY on Windows'], [/JSCH/i, 'Java program'], [/AsyncSSH/i, 'Python script'], [/ZGrab|nmap|masscan/i, 'Port scanner'], [/OpenSSH/i, 'Normal SSH client']];
+const TOOLS = [[/^Telnet$/, 'Telnet bot'], [/paramiko/i, 'Python script'], [/^SSH-2\.0-Go\b/, 'Go program'], [/libssh2/i, 'libssh2 program'], [/libssh/i, 'libssh program'], [/PuTTY/i, 'PuTTY on Windows'], [/JSCH/i, 'Java program'], [/AsyncSSH/i, 'Python script'], [/ZGrab|nmap|masscan/i, 'Port scanner'], [/OpenSSH/i, 'Normal SSH client']];
 const toolOf = c => { const t = TOOLS.find(([p]) => p.test(c)); return t ? t[1] : 'Unknown tool'; };
 const nth = n => num(n) + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
 function rhythm(s) { // how fast the commands follow each other

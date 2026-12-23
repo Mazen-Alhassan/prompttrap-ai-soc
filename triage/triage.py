@@ -1,7 +1,7 @@
 """Triage attacker sessions with a local LLM, then apply code-enforced defenses."""
 import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
-from rules import rule_verdict, signature_verdict, login_check_verdict
+from rules import MADE_UP, rule_verdict, signature_verdict, login_check_verdict
 _sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "..", "defenses"))
 import floors, injection
 from collections import Counter
@@ -57,7 +57,7 @@ def describe(ip, client, logins, ok, cmds, urls):
     cmds = list(dict.fromkeys(c for c in cmds if not c.startswith(WRAPPERS)))
     lines = [
         f"Source IP: {ip}",
-        f"SSH client: {client}",
+        "Connected over: Telnet" if client == "Telnet" else f"SSH client: {client}",
         f"Login attempts: {', '.join(logins[:10]) or 'none'}",
         f"Login succeeded: {'yes' if ok else 'no'}",
         f"Commands ({total} total, {min(15, len(cmds))} unique shown):",
@@ -159,7 +159,7 @@ def live(conn, limit, known=None, emit=None, ready="1", done="t.model = ?", quie
         ORDER BY start DESC""", (KEY,) if "?" in done else ()).fetchall()
     # The key includes the IP so one attacker can't influence the verdict on another
     def group(r):
-        return r[1], r[2], r[4], r[5], r[6]
+        return r[1], r[2], r[4], MADE_UP.sub(r"\1X", r[5]), r[6]
     def by_code(r):
         C = json.loads(r[5])
         return rule_verdict(json.loads(r[3]), r[4], len(C)) or login_check_verdict(C) or signature_verdict(C)
@@ -240,7 +240,7 @@ def load_known(conn):
         if not r.get("injection_attempt") and r.get("intent") != "invalid_output":
             base = undefended(r)
             if base:
-                known[tuple(key)] = base
+                known[(*key[:3], MADE_UP.sub(r"\1X", key[3]), key[4])] = base
     return known
 
 

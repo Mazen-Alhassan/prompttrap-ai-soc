@@ -74,7 +74,7 @@ function Session() { // what they type, what it means, and what the AI and the c
   const profile = live($('profile'), () => { const s = star(), v = s && visitor(s.ip); return s && [s.id, s.client, s.cmds.length, v && [v.visits, v.first, v.client]]; }, () => {
     const s = star(); if (!s) return null;
     const v = visitor(s.ip), tool = s.client || v && v.client, r = rhythm(s);
-    return [['Tool', tool ? toolOf(tool) : 'Not known yet', tool ? visible(tool.replace(/^SSH-2\.0-/, '').slice(0, 40)) : ''], ['Been here', v ? v.visits < 2 ? 'First time' : nth(v.visits) + ' visit' : '', v && v.visits > 1 ? 'First came ' + ago(v.first) : 'New to us'], ['Typing', r ? r[0] : 'Too little to tell', r ? r[1] : '']].map(([k, a, b]) => $('', h('span', null, k), h('b', null, a), h('small', null, b)));
+    return [['Tool', tool ? toolOf(tool) : 'Not known yet', tool === 'Telnet' ? 'Came in by port 23' : tool ? visible(tool.replace(/^SSH-2\.0-/, '').slice(0, 40)) : ''], ['Been here', v ? v.visits < 2 ? 'First time' : nth(v.visits) + ' visit' : '', v && v.visits > 1 ? 'First came ' + ago(v.first) : 'New to us'], ['Typing', r ? r[0] : 'Too little to tell', r ? r[1] : '']].map(([k, a, b]) => $('', h('span', null, k), h('b', null, a), h('small', null, b)));
   });
   const mode = live($('mode'), () => { const s = star(); return s && [s.replay, phaseOf(s), s.replay ? ago(rerun.s ? rerun.s.started : s.started) : s.ended && ago(s.ended), s.red, db.offline]; }, () => {
     const s = star(); if (!s) return null;
@@ -84,7 +84,7 @@ function Session() { // what they type, what it means, and what the AI and the c
   return Panel('session', null, null, mode, steps, list, profile, verdict);
 }
 function Feed(cls = '') {
-  const NAME = r => ({ connect: 'Knocked', fail: r.n === 1 ? 'Guessed a password' : 'Guessed ' + num(r.n) + ' passwords', ok: 'Got in', cmd: 'Typed a command', end: 'Left', verdict: r.inj ? 'Lied to the AI' : 'Rated ' + (r.sev || 'nothing') })[r.kind];
+  const NAME = r => ({ connect: r.telnet ? 'Knocked on Telnet' : 'Knocked', fail: r.n === 1 ? 'Guessed a password' : 'Guessed ' + num(r.n) + ' passwords', ok: 'Got in', cmd: 'Typed a command', end: 'Left', verdict: r.inj ? 'Lied to the AI' : 'Rated ' + (r.sev || 'nothing') })[r.kind];
   return Panel('stream ' + cls, 'Everything, as it happens', null, live(h('ol', { class: 'feed' }), () => feedNow().slice(0, 16).map(r => [r.key, r.n, ago(r.at)]), () => feedNow().length ? feedNow().slice(0, 16).map(r => h('li', { class: 'f-' + r.kind + (r.kind === 'verdict' && rank(r.sev) > 2 ? ' hot' : '') }, h('i', { class: 'orb' }),
     $('', h('b', null, NAME(r)), h('p', null, r.raw != null ? raw(r.raw.slice(0, 90)) : r.ip ? [visible(r.ip), land(r.ip) && ', ' + land(r.ip)] : 'See the attacks tab')), h('time', null, ago(r.at)))) : h('li', { class: 'empty' }, 'Waiting for the first knock.')));
 }

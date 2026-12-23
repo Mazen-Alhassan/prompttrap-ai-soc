@@ -79,7 +79,7 @@ function view(id) { // one finished session, fetched when it's first opened. nul
   }
   return null;
 }
-const blank = e => ({ id: e.sid, ip: e.ip, red: e.red, client: '', started: e.at, ended: null, in: false, logins: [], wrong: 0, cmds: [], n_cmds: 0, note: null, verdict: null, phase: 'open', readAt: null });
+const blank = e => ({ id: e.sid, ip: e.ip, red: e.red, client: e.telnet ? 'Telnet' : '', started: e.at, ended: null, in: false, logins: [], wrong: 0, cmds: [], n_cmds: 0, note: null, verdict: null, phase: 'open', readAt: null });
 
 const hearScreen = s => { if (s.screen && s.screen.link) db.dev.screen = { ...s.screen, online: s.screen.link === 'usb', past: [] }; };
 function apply(e) { // one live event
@@ -129,7 +129,7 @@ function toFeed(e) {
   const same = kind => db.feed.find(x => x.kind === kind && x.ip === e.ip && Math.abs(e.at - x.at) < SAME);
   if (e.type === 'session_started') {
     const r = same('connect');
-    if (r) { r.n++; r.at = Math.max(r.at, e.at); r.sids.add(e.sid); } else add({ kind: 'connect', sids: new Set([e.sid]) });
+    if (r) { r.n++; r.at = Math.max(r.at, e.at); r.sids.add(e.sid); } else add({ kind: 'connect', telnet: e.telnet, sids: new Set([e.sid]) });
   }
   if (e.type === 'login_tried') {
     const c = db.feed.find(x => x.kind === 'connect' && x.sids.has(e.sid)); // the login says more than "Connected"

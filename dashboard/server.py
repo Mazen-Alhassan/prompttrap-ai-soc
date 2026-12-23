@@ -327,7 +327,7 @@ class Store:
             d = loads(data)
             e = {"id": i, "at": ms(at), "type": kind, "sid": sid, "ip": d.get("ip"), "red": bool(d.get("red_team"))}
             if kind == "session_started":
-                e["loc"] = locate(d.get("ip"))
+                e.update(loc=locate(d.get("ip")), telnet=bool(d.get("telnet")))
             elif kind == "login_tried":
                 e.update(user=cut(d.get("user"))[0], password=cut(d.get("password"))[0], worked=bool(d.get("worked")))
             elif kind == "command_typed":

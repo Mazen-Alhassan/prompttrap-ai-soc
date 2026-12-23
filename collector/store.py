@@ -77,7 +77,7 @@ def live_event(e):
     ev = e.get("eventid", "")
     cut = lambda k: str(e.get(k) or "")[:500]
     if ev == "cowrie.session.connect":
-        return "session_started", {}
+        return "session_started", {"telnet": True} if e.get("protocol") == "telnet" else {}
     if ev in ("cowrie.login.success", "cowrie.login.failed"):
         return "login_tried", {"user": cut("username"), "password": cut("password"),
                                "worked": ev == "cowrie.login.success"}
@@ -131,7 +131,9 @@ def rebuild(conn, sids, tests=None):
             d["ip"] = d["ip"] or e.get("src_ip")
             d["start"] = d["start"] or e.get("timestamp")
             d["end"] = e.get("timestamp")
-            if ev == "cowrie.client.version":
+            if ev == "cowrie.session.connect" and e.get("protocol") == "telnet":
+                d["client"] = "Telnet"  # Telnet programs never say what they are
+            elif ev == "cowrie.client.version":
                 d["client"] = e.get("version")
             elif ev == "cowrie.client.kex":
                 d["hassh"] = e.get("hassh")

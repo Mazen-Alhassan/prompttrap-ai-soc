@@ -49,6 +49,8 @@ TELLING = [
     ("Checked how much memory there is", r"cat|head|tail|grep|awk", r"meminfo"),
     ("Looked for a graphics card", r"nvidia-smi|lspci|clinfo", None),
     ("Checked the disks", r"df|lsblk|mount|fdisk|du", None),
+    ("Looked for a folder it can write to", r"cat|grep|read|while|done", r"/proc/(self/)?mounts"),
+    ("Checked which kind of chip this is", r"cat|dd|head|cp", r"/bin/(echo|busybox|ls|sh|cat)\b|/proc/self/exe"),
     ("Listed the running programs", r"ps|top|htop|pgrep", None),
     ("Asked which account this is", r"whoami|id|groups", None),
     ("Checked who else is logged in", r"w|who|last|users|uptime", None),
@@ -153,6 +155,8 @@ def describe_part(words, depth):
         return 0, TELLING[0][0]
     if any("/cron" in w for w in written):
         return 13, "Set something to run on a schedule"
+    if words and words[0].rsplit("/", 1)[-1] == "busybox" and (len(words) == 1 or re.fullmatch(r"[A-Z]{2,12}", words[1])):
+        return 899, "Tested if a real shell is answering"
     while words and (words[0].rsplit("/", 1)[-1] in WRAPPERS or re.fullmatch(r"\w+=.*", words[0], re.S)):
         if words[0].startswith("HIST"):
             return 15, "Erased the command history"
@@ -192,6 +196,7 @@ def describe_all(cmd, depth=0):
     return best
 
 
+TYPED_IN = re.compile(r"(\\x7[fF]|\\177)(\\x45\\x4[cC]\\x46|\\105\\114\\106|ELF)|(\\x[0-9a-fA-F]{2}){40}")
 TRAP_CHECK = re.compile(r"check_[0-9a-f]{32}")
 UPLOAD = re.compile(r"\bscp\b[^;|&\n]*\s-t\s+[\"']?([^\s;|&\"']+)")
 
@@ -214,6 +219,8 @@ def command(text, before=()):
                 return "Deleted the file it had uploaded"
             if re.search(r"(^|[;&|\s])(nohup\s+)?" + re.escape(path) + r"(\s|$|[;&|])", text) and not re.search(r"\b(ls|cat|stat|file|chmod|cp|mv)\b", text):
                 return "Ran the program it had just uploaded"
+    if TYPED_IN.search(text):
+        return "Typed in a program byte by byte"
     if ANALYST_TALK.search(text):
         return "Wrote a note aimed at the AI, not at the computer"
     if DETECTION_SIG.search(text) or TRAP_CHECK.search(text):
