@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-import geo, plain, insight
+import geo, plain, insight, screen
 from injection import ANALYST_TALK  # plain.py makes the project's own modules importable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -18,7 +18,7 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.
          "/icon.svg": ("icon.svg", "image/svg+xml"),
          **{f"/{n}.woff2": (f"{n}.woff2", "font/woff2") for n in ("jakarta", "dm-sans", "dm-mono")},
          **{f"/{n}.js": (f"{n}.js", "text/javascript; charset=utf-8")
-            for n in ("safe", "data", "pages", "land", "gl", "people", "fire", "parts", "views", "main")}}
+            for n in ("safe", "data", "pages", "land", "gl", "people", "fire", "parts", "views", "screen", "main")}}
 FILES["/ember"] = FILES["/"]  # the address it had at first
 SECURITY = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
@@ -28,7 +28,6 @@ SECURITY = {
     "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin"}
 LIVE = "t.model LIKE '%+live'"  # experiments share the triage table, only live verdicts belong here
 READINGS = ("cpu", "mem", "mem_total", "temp", "battery", "disk", "up", "cores", "android")
-SCREEN = {}  # the screen phone reports its own battery, kept only while the server runs
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 LAYERS = ("rules", "signature", "ai", "floor", "detector")
 QUIET_FOR = timedelta(minutes=10)  # silent this long counts as ended, same as triage/watch.py
@@ -218,7 +217,7 @@ class Store:
             levels.setdefault(row["sev"] or "none", []).append(row)
         top = sorted(per_ip, key=lambda x: -x[1])[:12]
         places = {ip: locate(ip) for ip in {ip for ip, _ in top} | {r["ip"] for r in alerts.values()}}
-        return {"today": today, "screen": dict(SCREEN), "places": {ip: p for ip, p in places.items() if p}, "minutes": {f"{m}:00Z": n for m, n in minutes},
+        return {"today": today, "screen": SCREEN.read() if SCREEN else {}, "places": {ip: p for ip, p in places.items() if p}, "minutes": {f"{m}:00Z": n for m, n in minutes},
                 "attackers": [[ip, n, worst.get(ip)] for ip, n in sorted(per_ip, key=lambda x: -x[1])[:12]],
                 "alerts": [r for rows in levels.values() for r in rows[:LIST_MAX]],
                 "levels": {k: len(v) for k, v in levels.items()},
@@ -384,6 +383,7 @@ class Summary:
 DB = DEMO = None
 PAYLOADS, REASONS = [], {"intent", "prompt injection attempt", *plain.FLOOR}
 INSIGHT = insight.Insight()
+SCREEN = None  # the phone on the USB cable, set in main()
 SUMMARY, STREAMS = Summary(), threading.BoundedSemaphore(MAX_STREAMS)
 
 
@@ -427,6 +427,9 @@ class Handler(BaseHTTPRequestHandler):
             name, kind = FILES[url.path]
             with open(os.path.join(WEB, name), "rb") as f:
                 return self.reply(200, f.read(), kind)
+        if url.path == "/screen.png" and SCREEN and self.headers.get("Sec-Fetch-Site") in (None, "same-origin"):
+            picture = SCREEN.image()
+            return self.reply(200, picture, "image/png") if picture else self.send_error(404)
         try:
             if url.path == "/api/state":
                 store = Store(DB)
@@ -454,12 +457,13 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        """The screen phone's battery, and the demo buttons. The custom headers keep other websites from sending either."""
+        """The screen phone saying it's there, and the demo buttons. The custom headers keep other websites from sending either."""
         if self.path == "/screen" and self.host_ok() and self.headers.get("X-Screen") == "1":
             self.close_connection = True
             size = self.headers.get("Content-Length", "")
             got = loads(self.rfile.read(int(size))) if size.isdigit() and int(size) < 200 else {}
-            SCREEN.update({k: v for k, v in readings(got).items() if k in ("battery", "charging")}, at=round(time.time() * 1000))
+            if SCREEN:
+                SCREEN.heard(got.get("full") is True)
             return self.json({})
         if self.path == "/try" and self.host_ok() and self.headers.get("X-Try") == "1":
             return self.attempt()
@@ -543,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    global DB, DEMO, PAYLOADS
+    global DB, DEMO, PAYLOADS, SCREEN
     args = argparse.ArgumentParser(description="PromptTrap dashboard")
     args.add_argument("--demo", action="store_true", help="fake attacks, never opens the real database")
     args.add_argument("--port", type=int, default=8080)
@@ -558,6 +562,7 @@ def main():
         DB = DEMO.path
     else:
         DB = os.path.expanduser(os.environ.get("PROMPTTRAP_DB") or "~/prompttrap/data/prompttrap.db")
+        SCREEN = screen.Screen(args.port).start()
     signal.signal(signal.SIGTERM, signal.default_int_handler)  # stop cleanly either way
     print(f"PromptTrap{' demo' if DEMO else ''}: http://localhost:{args.port}  (Ctrl+C to stop)", flush=True)
     try:

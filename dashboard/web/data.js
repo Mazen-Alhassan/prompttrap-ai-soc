@@ -81,7 +81,7 @@ function view(id) { // one finished session, fetched when it's first opened. nul
 }
 const blank = e => ({ id: e.sid, ip: e.ip, red: e.red, client: '', started: e.at, ended: null, in: false, logins: [], wrong: 0, cmds: [], n_cmds: 0, note: null, verdict: null, phase: 'open', readAt: null });
 
-const hearScreen = s => { if (s.screen && s.screen.at) db.dev.screen = { ...s.screen, online: true, past: [] }; };
+const hearScreen = s => { if (s.screen && s.screen.link) db.dev.screen = { ...s.screen, online: s.screen.link === 'usb', past: [] }; };
 function apply(e) { // one live event
   if (e.type === 'device_status') { const was = db.dev[e.device]; db.dev[e.device] = { ...e, past: [...(was ? was.past : []), [e.cpu ?? null, e.temp ?? null]].slice(-40) }; return; }
   if (e.loc) db.places[e.ip] = e.loc;

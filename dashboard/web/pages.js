@@ -64,7 +64,7 @@ function lastRun() { // how fast the AI's newest answer was written
 function parts() {
   const off = db.offline, un = ['Unknown', 'unk'], lost = 'Can’t tell without the laptop.', sum = db.sum, inLine = [...db.open.values()].filter(s => s.phase !== 'open').length;
   const said = (name, down) => off ? { state: un, bad: lost } : { true: { state: ['Online', 'up'] }, false: { state: ['Offline', 'down'], bad: down }, null: { state: un, bad: 'It hasn’t reported yet.' } }[device(name)];
-  const pot = device('honeypot'), answer = sum && sum.answer, p = reading('honeypot'), l = reading('laptop'), a = reading('ai_phone'), c = reading('screen'), run = lastRun();
+  const pot = device('honeypot'), answer = sum && sum.answer, p = reading('honeypot'), l = reading('laptop'), a = reading('ai_phone'), c = reading('screen'), plug = (db.dev.screen || {}).link, run = lastRun();
   const rows = list => list.filter(f => f[1] != null && f[1] !== '');
   return [
     { id: 'pot', name: 'Cloud honeypot', tag: 'AWS', what: 't4g.small server in Ohio', does: 'A fake server in the cloud, made to be attacked.', ...said('honeypot', 'No events arriving. Attacks right now would go unseen.'), d: p,
@@ -74,13 +74,7 @@ function parts() {
       facts: rows([['Sessions stored', sum ? num(sum.stored) : 'Unknown'], ['Events stored', ins && num(ins.events) + ', ' + fileSize(ins.db_size)], ['Processor', pct(l.cpu) && pct(l.cpu) + ' of ' + l.cores + ' cores'], ['Memory', gigs(l)], ['Temperature', deg(l.temp)], ['Battery', charge(l)], ['Disk used', pct(l.disk)], ['Running for', upFor(l.up)]]) },
     { id: 'ai', name: 'AI phone', what: (a.name || 'Samsung Galaxy S20 FE') + (a.android ? ', Android ' + a.android : ''), does: 'Reads break-ins with a model running on the phone itself.', ...said('ai_phone', 'Not answering. New sessions wait in line until it’s back.'), d: a,
       facts: rows([['Model', a.model], ['Last answer', answer ? answer.seconds + ' s, ' + ago(answer.at) : null], ['Speed', run.speed && run.speed + ' tokens a second'], ['Written today', ins && ins.ai_today[0] ? num(ins.ai_today[1]) + ' tokens, ' + num(ins.ai_today[0]) + (ins.ai_today[0] === 1 ? ' answer' : ' answers') : null], ['Waiting in line', off ? 'Unknown' : num(inLine < 40 ? inLine : Math.max(inLine, sum.waiting))], ['Battery', charge(a)], ['Temperature', deg(a.temp)], ['Memory', gigs(a)]]) },
-    { id: 'scr', name: 'Screen phone', what: 'Samsung Galaxy S20 FE', does: 'Always on. Shows you this.', state: app.phone || device('screen') ? ['Online', 'up'] : un, bad: !app.phone && !device('screen') && 'Open this page on the phone and it reports here.', d: c,
-      facts: rows([['Showing', app.phone || device('screen') ? off ? 'The last sync' : 'Live' : null], ['Battery', charge(c)]]) }];
-}
-function health() { // the one summary used by the menu, the phone header and the System page
-  const all = parts().filter(p => p.id !== 'scr' || app.phone), bad = all.filter(p => p.state[1] === 'down'), un = all.filter(p => p.state[1] === 'unk'), name = p => p.name.replace(/^Cloud h/, 'h');
-  if (db.offline) return { ok: false, short: 'Laptop offline', long: noLink() };
-  if (bad.length) return { ok: false, short: cap(name(bad[0])) + ' offline', long: 'The ' + name(bad[0]) + ' is offline' };
-  if (un.length) return { ok: false, short: cap(name(un[0])) + ' unknown', long: 'No word from the ' + name(un[0]) + ' yet' };
-  return { ok: true, short: 'All online', long: app.phone ? 'All four parts are online' : 'The honeypot, laptop and AI phone are online' };
+    { id: 'scr', name: 'Screen phone', what: (c.name || 'Samsung Galaxy S20 FE') + (c.android ? ', Android ' + c.android : ''), does: 'Always on, on a USB cable. Shows whoever is attacking.', state: device('screen') ? ['Online', 'up'] : plug === 'usb' ? ['Starting', 'unk'] : off ? un : ['Not connected', 'unk'],
+      bad: off || device('screen') ? null : { usb: 'Opening the page on it.', ask: 'Unlock it and tap Allow.', many: 'Two phones are plugged in. Unplug one.', noadb: 'The laptop needs adb first.' }[plug] || 'Plug it into the laptop.', d: c,
+      facts: rows([['Connected by', device('screen') ? 'USB cable' : null], ['Battery', charge(c)], ['Temperature', deg(c.temp)], ['Processor', pct(c.cpu)], ['Memory', gigs(c)]]) }];
 }

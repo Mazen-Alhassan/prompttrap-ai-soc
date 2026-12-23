@@ -5,7 +5,7 @@ const bare = ip => h('span', { class: 'ip' }, visible(ip));
 const tab = { now: 'live', attack: null };
 function go(name) {
   tab.now = VIEWS[name] ? name : 'live';
-  pointer.hidden = true;
+  pointer.hidden = true; app.el.classList.toggle('solo', tab.now === 'screen');
   document.querySelectorAll('.toast').forEach(x => x.remove());
   for (const [k, v] of Object.entries(VIEWS)) if (v.el) v.el.hidden = k !== tab.now;
   document.querySelectorAll('.tab').forEach(b => b.dataset.tab === tab.now ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
@@ -18,7 +18,7 @@ const openAttack = id => { tab.attack = id; find.value = ''; go('attacks'); };
 function Nav() {
   const listen = btn('cell', 'Listen', () => { toggleSound(); listen.setAttribute('aria-pressed', String(sound.on)); setText(listen, sound.on ? 'Listening' : 'Listen'); }, { 'aria-pressed': 'false', 'data-tip': 'Hear every password guess as a knock on the door' });
   return h('header', { class: 'nav' }, h('div', { class: 'brand' }, h('i', { class: 'orb' }), 'PromptTrap'),
-    h('nav', { 'aria-label': 'Tabs' }, Object.entries(VIEWS).map(([k, v]) => h('button', { type: 'button', class: 'cell tab', 'data-tab': k, onclick: () => go(k) }, v.name))),
+    h('nav', { 'aria-label': 'Tabs' }, Object.entries(VIEWS).filter(([, v]) => !v.alone).map(([k, v]) => h('button', { type: 'button', class: 'cell tab', 'data-tab': k, onclick: () => go(k) }, v.name))),
     live(h('span', { class: 'state', role: 'status' }), () => { const s = status(); return [s.k, s.title, s.red]; }, () => { const s = status(); return [h('i', { class: 'dot k-' + s.k }), (s.red ? 'Red team test. ' : '') + Say(s.title)]; }), onTick(h('time', { class: 'clock', 'data-tip': 'The time on the laptop' }), x => setText(x, clock(now()))), listen);
 }
 
@@ -268,7 +268,7 @@ function Machines() {
     return h('svg', { viewBox: '-62 -62 124 124', 'aria-hidden': 'true' }, h('circle', { r: 48, class: 'plate' }), Array.from({ length: 72 }, (_, k) => { const a = k / 72 * Math.PI * 2; return h('line', { x1: Math.sin(a) * 53, y1: -Math.cos(a) * 53, x2: Math.sin(a) * 60, y2: -Math.cos(a) * 60, class: k < n ? 'on' : null }); }), h('path', { d: SIGNS[id] }));
   }), SENDS[id] && h('span', { class: 'sends' }, SENDS[id] + ' →')),
   live($('facts'), () => { const p = part(id); return p && [p.state, p.bad, p.facts.map(f => f.slice(0, 2)), p.what]; }, () => { const p = part(id); return p && [h('h2', null, h('span', null, p.name, p.tag && h('small', null, p.tag)), h('span', { class: 'is ' + p.state[1] }, p.state[0], p.d && p.d.at && p.state[1] === 'up' && onTick(h('small'), x => setText(x, ago(p.d.at))))), h('p', { 'data-tip': p.does }, p.what), p.bad && h('p', { class: 'bad' }, p.bad), h('dl', null, p.facts.map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v))))]; }),
-  charts[id] && live($('charts'), () => ins && [ins.machines[KEY[id]], ins.from], () => { const m = ins && ins.machines[KEY[id]]; return m ? charts[id](m) : ins && h('p', { class: 'empty' }, 'No readings in the last day.'); }));
+  id === 'scr' && PhonePicture(), charts[id] && live($('charts'), () => ins && [ins.machines[KEY[id]], ins.from], () => { const m = ins && ins.machines[KEY[id]]; return m ? charts[id](m) : ins && h('p', { class: 'empty' }, 'No readings in the last day.'); }));
   const answers = live($('answers'), () => ins && ins.answers, () => { if (!ins) return null; const a = ins.answers, top = Math.max(1, ...a.map(x => x[1]));
     return a.length ? a.map(([at, s, said, final, sid]) => h('button', { type: 'button', class: rank(said) < rank(final) ? 'raised' : null, vars: { '--v': s / top }, onclick: () => openAttack(sid), 'data-tip': clock(at, false) + ': took ' + s + ' s, said ' + (said || 'nothing') + (rank(said) < rank(final) ? ', the code raised it to ' + final : ''), 'aria-label': 'Answer from ' + clock(at, false) + ', ' + s + ' seconds' })) : h('p', { class: 'empty' }, 'Nothing needed the AI since I started timing it. Simple rules settled every visit.'); });
   return [$('four', ['pot', 'lap', 'ai', 'scr'].map(one)), Panel('thinking', 'The AI’s last answers, taller means slower', h('span', { class: 'legend' }, h('i', { class: 'l0' }), 'The code agreed', h('i', { class: 'l1' }), 'The code overruled it'), $('run', live($('stats'), () => ins && ins.answers, () => { if (!ins || !ins.answers.length) return null; const a = ins.answers, m = k => { const s = a.map(x => x[k]).filter(Boolean).sort((x, y) => x - y); return s.length ? s[s.length >> 1] : null; }; return [[Math.round(m(1)) + ' s', 'typical answer'], [m(5) || '?', 'tokens a second'], [num(a.filter(x => rank(x[2]) < rank(x[3])).length) + ' of ' + a.length, 'needed fixing']].map(([n, w]) => $('', h('strong', null, n), h('span', null, w))); }), answers))];

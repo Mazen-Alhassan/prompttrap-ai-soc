@@ -2,7 +2,7 @@
 /* Puts the tabs together and keeps them moving. */
 const heardBy = apply;
 apply = e => { heardBy(e); if (e.type === 'session_started' || e.type === 'login_tried' && e.worked) fly(e); if (e.type !== 'device_status') hear(e); };
-onAlert = s => { if (isInj(s) && tab.now !== 'lies') toast(s); };
+onAlert = s => { if (isInj(s) && tab.now !== 'lies' && tab.now !== 'screen') toast(s); };
 function toast(s) {
   const el = h('button', { type: 'button', class: 'toast', onclick: () => { pick = s.id; go('lies'); el.remove(); } }, h('i', { class: 'orb' }), h('span', null, h('b', null, 'Someone just lied to the AI'), h('span', null, bare(s.ip), '. See what it said')));
   document.body.append(el); setTimeout(() => el.remove(), 9e3);
@@ -45,12 +45,6 @@ addEventListener('keydown', e => { // 1 to 7 switch tabs
 });
 const size = () => { app.phone = innerWidth < 768 || innerHeight < 480; document.documentElement.classList.toggle('phone', app.phone); };
 addEventListener('resize', size); size();
-async function report() { // on the screen phone, tell the laptop how the battery is doing
-  if (!app.phone || db.offline) return;
-  const b = navigator.getBattery ? await navigator.getBattery().catch(() => null) : null;
-  fetch('/screen', { method: 'POST', headers: { 'X-Screen': '1' }, body: JSON.stringify(b ? { battery: Math.round(b.level * 100), charging: b.charging } : {}) }).catch(() => {});
-}
-setTimeout(report, 3e3); setInterval(report, 30e3);
 let up = false, wasOff = false;
 function tick() {
   watchLink();
