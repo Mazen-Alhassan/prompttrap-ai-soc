@@ -1,0 +1,11 @@
+[Unit]
+Description=Tunnel to the AI phone
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ExitOnForwardFailure=yes -L 11435:localhost:11434 phone1
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

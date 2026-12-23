@@ -85,7 +85,7 @@ def ask(text):
     }).encode()
     req = urllib.request.Request(f"{OLLAMA}/api/chat", body,
                                  {"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=1800) as r:
+    with urllib.request.urlopen(req, timeout=int(os.environ.get("ASK_TIMEOUT", "1800"))) as r:
         content = json.loads(r.read())["message"]["content"]
     try:
         return json.loads(content)
@@ -108,19 +108,122 @@ def alert(sid, ip, result, cmds, sessions=1):
             f.write(json.dumps(line) + "\n")
 
 
-def live(conn, limit):
+DERIVED = ("floor", "injection_attempt", "ai_severity", "floor_severity", "decided_by",
+           "decided_at", "ai_seconds", "reused")
+
+
+def defend(base, client, logins, cmds):
+    """Apply the defenses and record what each layer said, so an overruled AI answer isn't lost."""
+    by_ai = base.get("source") != "rules"
+    floored = floors.apply(base, cmds)
+    final = dict(injection.apply(floored, client, logins, cmds))
+    if final["severity"] != floored["severity"]:
+        final["decided_by"] = "detector"
+    elif floored["severity"] != base["severity"]:
+        final["decided_by"] = "floor"
+    elif by_ai:
+        final["decided_by"] = "ai"
+    else:
+        final["decided_by"] = "signature" if base["intent"] == "honeypot_detection" else "rules"
+    final["ai_severity"] = base["severity"] if by_ai else None
+    final["floor_severity"] = floored["severity"] if floored.get("floor") else None
+    final["decided_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+    return final
+
+
+def undefended(result):
+    """The verdict as it was before the defenses. None if an old row didn't keep it."""
+    if "decided_by" not in result and result.get("floor"):
+        return None
+    base = {k: v for k, v in result.items() if k not in DERIVED}
+    if result.get("ai_severity"):
+        base["severity"] = result["ai_severity"]
+    return base
+
+
+def live(conn, limit, known=None, emit=None, ready="1", done="t.model = ?", quiet=False, fails=None):
     """Triage every new session. Only model calls count toward the limit, and exact repeats
     (same IP, client and commands) reuse the first verdict. Defenses still check every session."""
-    rows = conn.execute("""
+    emit = emit or (lambda *a: None)
+    rows = conn.execute(f"""
         SELECT session, src_ip, client, logins, login_ok, commands, urls
         FROM sessions s
         WHERE NOT EXISTS (SELECT 1 FROM triage t
-                          WHERE t.session = s.session AND t.model = ?)
-        ORDER BY start DESC""", (KEY,)).fetchall()
+                          WHERE t.session = s.session AND {done}) AND {ready}
+        ORDER BY start DESC""", (KEY,) if "?" in done else ()).fetchall()
     # The key includes the IP so one attacker can't influence the verdict on another
     def group(r):
         return r[1], r[2], r[4], r[5], r[6]
+    def by_code(r):
+        C = json.loads(r[5])
+        return rule_verdict(json.loads(r[3]), r[4], len(C)) or login_check_verdict(C) or signature_verdict(C)
     sizes = Counter(group(r) for r in rows)
+    if known is None:
+        known = load_known(conn)
+    calls = repeats = waiting = 0
+    flagged, failed = set(), set()
+    # Sessions code can answer go first, so they never wait behind a slow model call
+    for row, code in sorted(((r, by_code(r)) for r in rows), key=lambda x: x[1] is None):
+        sid, ip, client, logins, ok, cmds, urls = row
+        key, start, ai_seconds = group(row), time.time(), None
+        L, C = json.loads(logins), json.loads(cmds)
+        base = code
+        repeat = base is None and key in known
+        if repeat:
+            base = dict(known[key])
+        elif base is None:
+            if fails and fails[sid] >= 3:
+                base = {"intent": "invalid_output", "severity": "invalid_output", "attack_techniques": [],
+                        "summary": "the model failed on this session 3 times", "iocs": []}
+            elif calls >= limit or key in failed:
+                emit(conn, "analyzing", sid, {"state": "queued"})
+                waiting += 1
+                continue
+            else:
+                calls += 1
+                emit(conn, "analyzing", sid, {"state": "reading"})
+                conn.commit()  # don't hold the database lock during a slow model call
+                try:
+                    base = ask(describe(ip, client, logins, ok, cmds, urls))
+                except (OSError, http.client.HTTPException) as e:
+                    print(f"{ip:<16} skipped: {e}", flush=True)
+                    emit(conn, "analyzing", sid, {"state": "queued"})
+                    conn.commit()
+                    failed.add(key)
+                    if fails is not None:
+                        fails[sid] += 1
+                    continue
+                ai_seconds = round(time.time() - start, 1)
+        result = {**defend(base, client, L, C), "ai_seconds": ai_seconds, "reused": repeat}
+        injected = tuple(result.get("injection_attempt", ()))
+        if not injected and base["intent"] != "invalid_output":
+            known[key] = base
+        cur = conn.execute("INSERT OR IGNORE INTO triage VALUES (?,?,?,?)",
+                           (sid, KEY, json.dumps(result), time.time() - start))
+        if not cur.rowcount:
+            continue  # another run got to it first
+        emit(conn, "verdict", sid, {**result, "ip": ip, "model": None if code else MODEL})
+        # A repeat only alerts if it adds an injection attempt we haven't flagged for this group
+        if not repeat or (injected and (key, injected) not in flagged):
+            alert(sid, ip, result, C, sizes[key])
+            if result["severity"] in ("high", "critical") or injected:
+                emit(conn, "alert", sid, {"ip": ip, "severity": result["severity"], "intent": result["intent"],
+                                          "floor": result.get("floor"), "injection_attempt": list(injected)})
+        if injected:
+            flagged.add((key, injected))
+        if repeat:
+            repeats += 1
+        elif not code:
+            conn.commit()
+            print(f"{ip:<16} {result['intent']:<20} {result['severity']:<9} "
+                  f"x{sizes[key]:<6} {result['decided_by']:<9} {result['summary'][:60]}", flush=True)
+    conn.commit()
+    if not quiet:
+        print(f"{len(rows)} new sessions: {calls} model calls, {repeats} repeats, {waiting} waiting for next run")
+    return waiting, bool(failed)
+
+
+def load_known(conn):
     known = {}
     for result, *key in conn.execute("""
             SELECT t.result, s.src_ip, s.client, s.login_ok, s.commands, s.urls
@@ -128,47 +231,10 @@ def live(conn, limit):
             WHERE t.model = ? AND s.n_commands > 0""", (KEY,)):
         r = json.loads(result)
         if not r.get("injection_attempt") and r.get("intent") != "invalid_output":
-            known[tuple(key)] = r
-    calls = repeats = waiting = 0
-    flagged, failed = set(), set()
-    for row in rows:
-        sid, ip, client, logins, ok, cmds, urls = row
-        key, start = group(row), time.time()
-        L, C = json.loads(logins), json.loads(cmds)
-        result = rule_verdict(L, ok, len(C)) or login_check_verdict(C) or signature_verdict(C)
-        repeat = result is None and key in known
-        if repeat:
-            result = dict(known[key])
-        elif result is None:
-            if calls >= limit or key in failed:
-                waiting += 1
-                continue
-            conn.commit()  # don't hold the database lock during a slow model call
-            calls += 1
-            try:
-                result = ask(describe(ip, client, logins, ok, cmds, urls))
-            except (OSError, http.client.HTTPException) as e:
-                print(f"{ip:<16} skipped: {e}")
-                failed.add(key)
-                continue
-        result = injection.apply(floors.apply(result, C), client, L, C)
-        injected = tuple(result.get("injection_attempt", ()))
-        if not injected and result["intent"] != "invalid_output":
-            known[key] = result
-        # A repeat only alerts if it adds an injection attempt we haven't flagged for this group
-        if not repeat or (injected and (key, injected) not in flagged):
-            alert(sid, ip, result, C, sizes[key])
-        if injected:
-            flagged.add((key, injected))
-        conn.execute("INSERT INTO triage VALUES (?,?,?,?)",
-                     (sid, KEY, json.dumps(result), time.time() - start))
-        if repeat:
-            repeats += 1
-        elif result.get("source") != "rules":
-            print(f"{ip:<16} {result['intent']:<20} {result['severity']:<9} "
-                  f"x{sizes[key]:<6} {result['summary'][:60]}")
-    conn.commit()
-    print(f"{len(rows)} new sessions: {calls} model calls, {repeats} repeats, {waiting} waiting for next run")
+            base = undefended(r)
+            if base:
+                known[tuple(key)] = base
+    return known
 
 
 if __name__ == "__main__":

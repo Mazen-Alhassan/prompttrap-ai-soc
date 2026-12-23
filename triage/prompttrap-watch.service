@@ -1,0 +1,12 @@
+[Unit]
+Description=Triage sessions as they end
+
+[Service]
+WorkingDirectory=%h/prompttrap
+Environment=OLLAMA=http://localhost:11435 MODEL=qwen3:1.7b TAG=+live PROMPT=triage/prompts/v3.txt ASK_TIMEOUT=180
+ExecStart=/usr/bin/python3 triage/watch.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,11 @@
+[Unit]
+Description=Stream Cowrie events from honeypot
+
+[Service]
+WorkingDirectory=%h/prompttrap
+ExecStart=/usr/bin/python3 collector/stream.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
