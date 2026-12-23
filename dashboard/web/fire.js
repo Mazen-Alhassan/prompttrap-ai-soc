@@ -44,14 +44,16 @@ function Fire(cls, look, { heat = () => .5, seed = 0, zoom = 1.6, day = null, pu
   fires.push({ el, look, seed, zoom, day, pulse, last: 0 });
   return el;
 }
+let touched = 0; // the fire moves slowly anyway, so it's drawn less often while nobody is at the laptop
+addEventListener('pointermove', () => { touched = performance.now(); }, { passive: true });
 let slow = 1; // drawn less often if this computer can't keep up
 function burn(T, force) {
   if (!GL) return;
   let cost = 0;
   for (const f of fires) {
     const { el } = f;
-    if (!el.isConnected || !el.near && !force || !force && T - f.last < slow / 30) continue;
-    const box = el.getBoundingClientRect(), k = Math.min(devicePixelRatio || 1, 1.25), w = Math.round(box.width * k), hh = Math.round(box.height * k);
+    if (!el.isConnected || !el.near && !force || !force && T - f.last < slow / (performance.now() - touched < 30e3 ? 24 : 14)) continue;
+    const box = el.getBoundingClientRect(), k = Math.min(devicePixelRatio || 1, 1.25) * (box.width * box.height > 5e5 ? .75 : 1), w = Math.round(box.width * k), hh = Math.round(box.height * k);
     if (!w || !hh) continue;
     if (still && f.last && !force) continue;
     f.last = T; el.now += (el.heat() - el.now) * .05;

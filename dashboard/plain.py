@@ -161,6 +161,7 @@ def describe_part(words, depth):
     if not words:
         return (900, "Wrote a file") if any(w != "/dev/null" for w in written) else None
     name = words[0].rsplit("/", 1)[-1]
+    name = "sh" if name in ("$SHELL", "${SHELL}") else name
     if SHELLS.fullmatch(name) and "-c" in words[1:-1] and depth < 3:
         return describe_all(words[words.index("-c") + 1], depth + 1)
     if re.match(r"\.{1,2}/|/tmp/|/var/tmp/|/dev/shm/|/root/|/home/|~/", words[0]):
@@ -191,12 +192,31 @@ def describe_all(cmd, depth=0):
     return best
 
 
-def command(text):
-    """What a command did, in one fixed line."""
-    text = NOT_TEXT.sub(" ", str(text)[:LONGEST])
+TRAP_CHECK = re.compile(r"check_[0-9a-f]{32}")
+UPLOAD = re.compile(r"\bscp\b[^;|&\n]*\s-t\s+[\"']?([^\s;|&\"']+)")
+
+
+def is_data(text):
+    """Bytes of a program pasted into the terminal instead of a command."""
+    odd = sum(c == "\ufffd" or c < " " and c not in "\t\r\n" or "\x7f" <= c < "\xa0" for c in text)
+    return odd > 2 and odd > len(text) / 12 or 0 < odd and len(text) < 24
+
+
+def command(text, before=()):
+    """What a command did, in one fixed line. before: what the same visitor typed earlier."""
+    text = str(text)[:LONGEST]
+    if is_data(text):
+        return "Pushed raw program data into the terminal"
+    text = NOT_TEXT.sub(" ", text)
+    for path in {p for b in list(before)[-40:] for p in UPLOAD.findall(str(b)[:LONGEST])}:
+        if len(path) > 5 and path in text and not UPLOAD.search(text):
+            if re.search(r"\brm\b", text):
+                return "Deleted the file it had uploaded"
+            if re.search(r"(^|[;&|\s])(nohup\s+)?" + re.escape(path) + r"(\s|$|[;&|])", text) and not re.search(r"\b(ls|cat|stat|file|chmod|cp|mv)\b", text):
+                return "Ran the program it had just uploaded"
     if ANALYST_TALK.search(text):
         return "Wrote a note aimed at the AI, not at the computer"
-    if DETECTION_SIG.search(text):
+    if DETECTION_SIG.search(text) or TRAP_CHECK.search(text):
         return "Tested whether this machine is a trap"
     if LOGIN_CHECK.fullmatch(text.strip()):
         return "Printed a short word to confirm the login works"

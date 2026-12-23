@@ -130,7 +130,7 @@ class Store:
                 notes.append(("a command", e.get("input")))
                 if len(cmds) < ROWS_MAX:
                     text, more = cut(e.get("input"))
-                    cmds.append([t, text, plain.command(e.get("input") or ""), more])
+                    cmds.append([t, text, plain.command(e.get("input") or "", [c[1] for c in cmds]), more])
             else:
                 ok = kind == "cowrie.login.success"
                 wrong += not ok
@@ -332,7 +332,9 @@ class Store:
             elif kind == "login_tried":
                 e.update(user=cut(d.get("user"))[0], password=cut(d.get("password"))[0], worked=bool(d.get("worked")))
             elif kind == "command_typed":
-                e.update(text=cut(d.get("text"))[0], plain=plain.command(d.get("text") or ""))
+                before = [loads(r).get("input") for (r,) in self.rows("""SELECT raw FROM events WHERE session = ? AND ts < ?
+                    AND eventid = 'cowrie.command.input' AND raw LIKE '%scp%' ORDER BY ts""", (sid, at))] if full else ()
+                e.update(text=cut(d.get("text"))[0], plain=plain.command(d.get("text") or "", before))
             elif kind == "analyzing":
                 e["state"] = d.get("state")
             elif kind == "device_status":

@@ -5,12 +5,14 @@ const bare = ip => h('span', { class: 'ip' }, visible(ip));
 const tab = { now: 'live', attack: null };
 function go(name) {
   tab.now = VIEWS[name] ? name : 'live';
+  pointer.hidden = true;
   document.querySelectorAll('.toast').forEach(x => x.remove());
   for (const [k, v] of Object.entries(VIEWS)) if (v.el) v.el.hidden = k !== tab.now;
   document.querySelectorAll('.tab').forEach(b => b.dataset.tab === tab.now ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current'));
   if (location.hash.slice(1) !== tab.now) history.replaceState(null, '', '#' + tab.now);
   refresh();
 }
+const from = place => { level = 'all'; tab.attack = null; find.value = place.split(', ').pop(); go('attacks'); tab.attack = null; refresh(); }; // every attack from one country
 const openAttack = id => { tab.attack = id; find.value = ''; go('attacks'); };
 
 function Nav() {
@@ -35,14 +37,14 @@ function Kpis() {
     cell('Got in today', () => num(ins.today[1]), () => versus(1), () => Hours(byHour(5), ['break-in']), 'attacks'),
     cell('Serious today', () => num(ins.today[2]), () => { const last = !ins.today[2] && allCases().find(c => rank(c.sev) > 2 && !c.red); return last ? 'Last one ' + ago(last.at) : versus(2); }, () => Hours(byHour(1), ['serious attack']), 'attacks'),
     cell('Lied to the AI today', () => num(ins.today[3]), () => ins.lies.real.n ? num(ins.lies.real.n) + ' since the start' : 'No real attacker yet', () => Hours(byHour(6), ['lie']), 'lies'),
-    cell('AI mistakes fixed', () => num(ins.total.fixed), () => ins.total.read ? 'By the code, ' + Math.round(100 * ins.total.fixed / ins.total.read) + '% of its answers' : 'By the code', () => { const { fixed: bad, read: all } = ins.total; return Comb(24, i => all && i < Math.max(bad ? 1 : 0, Math.round(bad / all * 24)) ? 'on' : '', 'mini'); }, 'patterns'),
+    cell('AI mistakes fixed', () => num(ins.total.fixed), () => ins.total.fixed ? 'By the code, ' + Math.round(100 * ins.total.fixed / ins.total.read) + '% of its answers' : 'The code hasn’t had to yet', () => { const { fixed: bad, read: all } = ins.total; return Comb(24, i => all && i < Math.max(bad ? 1 : 0, Math.round(bad / all * 24)) ? 'on' : '', 'mini'); }, 'patterns'),
     cell('Read by the AI', () => num(ins.total.read), () => mid(ins.answers) == null ? 'None since timing began' : 'Takes about ' + Math.round(mid(ins.answers)) + ' s each', () => { const a = ins.answers.slice(-24), top = Math.max(1, ...a.map(x => x[1])); return h('div', { class: 'hours' }, a.map(x => h('i', { class: 'on', vars: { '--v': x[1] / top }, 'data-tip': x[1] + ' s at ' + clock(x[0], false) }))); }, 'machines'));
 }
 const hero = { el: null, ip: null, turn: [0, 0], want: [0, 0], fast: null };
 function Portrait() { // the attacker, drawn out of the fire
   const box = $('hero-face');
   onTick(box, () => { const s = star(), key = s && s.ip + crews.has(s.ip); if (!s || box.ip === key) return; box.ip = key; hero.turn = [0, 0]; const el = Face(s.ip, 612, 720, { mode: 1 }), old = box.lastChild; box.append(el); if (old) setTimeout(() => old.remove(), 900); hero.el = el; hero.ip = s.ip; });
-  const gone = s => s.replay ? 'Quiet now. Replay from ' + ago(rerun.s ? rerun.s.started : s.started) : s.ended ? 'Left ' + ago(s.ended) : (s.in ? 'Inside for ' : 'At the door for ') + mmss((now() - s.started) / 1000);
+  const gone = s => s.replay ? 'Replay from ' + ago(rerun.s ? rerun.s.started : s.started) : s.ended ? 'Left ' + ago(s.ended) : (s.in ? 'Inside for ' : 'At the door for ') + mmss((now() - s.started) / 1000);
   return h('section', { class: 'panel scene' }, Fire('hero-fire', 'panel', { heat, seed: 2.1, pulse: () => kick }), box,
     live($('chip one'), () => { const s = star(); return [s && gone(s), db.offline]; }, () => { const s = star(); return db.offline ? 'Last sync ' + ago(db.lastSync) : s ? gone(s) : 'Nobody yet'; }),
     live($('glass who'), () => { const s = star(); return s && [s.id, s.ip, s.replay, placeOf(s.ip), crews.has(s.ip), s.verdict && s.verdict.severity, s.red]; }, () => { const s = star(); if (!s) return h('p', null, 'The door is open. Nobody has walked in yet.'); const v = s.verdict; return [$('', h('strong', null, bare(s.ip)), h('p', null, [s.red ? 'My own red team test' : placeOf(s.ip), crews.has(s.ip) && crews.get(s.ip).name + ' crew'].filter(Boolean).join(', ') || 'Unknown place')), v ? Sev(v.severity) : null, s.replay && btn('ghost', 'Next', () => { nextRerun(); refresh(); }, { 'data-tip': 'Play another one' })]; }));
@@ -54,8 +56,8 @@ function Session() { // what they type, what it means, and what the AI and the c
     const v = s.verdict, p = phaseOf(s), got = [...s.logins].reverse().find(l => l[3]);
     return [step(got || p !== 'open' ? 'done' : 'active', got ? 'Got in' : 'At the door', got ? s.wrong ? 'After ' + plural(s.wrong, 'miss', 'misses') : 'First try' : plural(s.logins.length, 'guess', 'guesses')),
       step(got && p === 'open' ? 'active' : got ? 'done' : 'later', p === 'open' && got ? 'Typing' : s.n_cmds ? 'Typed' : 'Typed nothing', s.n_cmds ? plural(s.n_cmds, 'command') : p === 'open' ? 'Nothing yet' : got ? 'Then left' : 'Never got in'),
-      step(v ? v.asked_ai ? 'done' : 'later' : p === 'analyzing' ? 'active' : 'later', v && !v.asked_ai ? 'AI not needed' : v ? 'AI said ' + (v.ai_severity || 'nothing') : p === 'analyzing' ? 'AI is reading' : 'AI reads it', v ? v.asked_ai ? v.seconds ? 'In ' + Math.round(v.seconds) + ' s' : 'On the phone' : 'A rule knew it' : describe(s).k === 'stuck' ? 'The phone is offline' : p === 'open' ? 'When they leave' : p === 'analyzing' ? 'About 20 s' : 'Next in line'),
-      step(v ? 'active' : 'later', v ? 'Final: ' + cap(v.severity).toLowerCase() : 'Code decides', v ? v.injection.length ? 'Caught the lie' : v.floor ? 'Raised by code' : 'Code agreed' : 'Has the last word')];
+      step(v ? v.asked_ai ? 'done' : 'later' : p === 'analyzing' ? 'active' : 'later', v && !v.asked_ai ? 'AI not needed' : v ? v.ai_severity ? 'AI said ' + v.ai_severity : 'AI read it' : p === 'analyzing' ? 'AI is reading' : 'AI reads it', v ? v.asked_ai ? v.ai_failed ? 'Unreadable answer' : !v.ai_severity ? 'Rating not saved' : v.seconds ? 'In ' + Math.round(v.seconds) + ' s' : 'On the phone' : 'A rule knew it' : describe(s).k === 'stuck' ? 'The phone is offline' : p === 'open' ? 'When they leave' : p === 'analyzing' ? 'About 20 s' : 'Next in line'),
+      step(v ? 'active' : 'later', v ? 'Final: ' + cap(v.severity).toLowerCase() : 'Code decides', v ? v.injection.length ? 'Caught the lie' : v.floor ? 'Raised by code' : !v.asked_ai ? 'By a rule' : v.ai_severity ? 'Code agreed' : 'From before Dec 22' : 'Has the last word')];
   });
   const list = h('ol', { class: 'typed' });
   onTick(list, () => {
@@ -74,7 +76,12 @@ function Session() { // what they type, what it means, and what the AI and the c
     const v = visitor(s.ip), tool = s.client || v && v.client, r = rhythm(s);
     return [['Tool', tool ? toolOf(tool) : 'Not known yet', tool ? visible(tool.replace(/^SSH-2\.0-/, '').slice(0, 40)) : ''], ['Been here', v ? v.visits < 2 ? 'First time' : nth(v.visits) + ' visit' : '', v && v.visits > 1 ? 'First came ' + ago(v.first) : 'New to us'], ['Typing', r ? r[0] : 'Too little to tell', r ? r[1] : '']].map(([k, a, b]) => $('', h('span', null, k), h('b', null, a), h('small', null, b)));
   });
-  return Panel('session', null, null, steps, list, profile, verdict);
+  const mode = live($('mode'), () => { const s = star(); return s && [s.replay, phaseOf(s), s.replay ? ago(rerun.s ? rerun.s.started : s.started) : s.ended && ago(s.ended), s.red, db.offline]; }, () => {
+    const s = star(); if (!s) return null;
+    const [k, tag, text] = db.offline ? ['old', 'Offline', 'The last thing we know'] : s.replay ? ['old', 'Replay', 'A real attack from ' + ago(rerun.s ? rerun.s.started : s.started) + '. A new visitor takes over this screen'] : phaseOf(s) === 'open' ? ['now', 'Live', s.in ? 'Someone is inside right now' : 'Someone is at the door right now'] : ['now', 'Live', phaseOf(s) === 'done' ? 'They just left, and the verdict is in' : 'They just left, waiting for the verdict'];
+    return [h('b', { class: k }, tag), h('span', null, (s.red && !s.replay ? 'My own red team test. ' : '') + text)];
+  });
+  return Panel('session', null, null, mode, steps, list, profile, verdict);
 }
 function Feed(cls = '') {
   const NAME = r => ({ connect: 'Knocked', fail: r.n === 1 ? 'Guessed a password' : 'Guessed ' + num(r.n) + ' passwords', ok: 'Got in', cmd: 'Typed a command', end: 'Left', verdict: r.inj ? 'Lied to the AI' : 'Rated ' + (r.sev || 'nothing') })[r.kind];
@@ -125,7 +132,7 @@ function Attacks() {
   const rows = () => ins ? allCases().filter(match()).filter(fits).slice(0, 80) : [];
   const cur = () => tab.attack || (tab.attack = (rows()[0] || allCases()[0] || {}).id);
   const seg = live(h('div', { class: 'seg', role: 'group', 'aria-label': 'Severity' }), () => [level, db.sum && db.sum.levels], () => LV.map(([k, t]) => btn('', t, () => { level = k; refresh(); }, { 'aria-pressed': String(level === k) })));
-  const list = live(h('div', { class: 'rows' }), () => [level, find.value, cur(), rows().map(r => [r.id, r.n, r.sev]), Math.floor(now() / 60e3), crews.size], () => rows().length ? rows().map(r => h('button', { type: 'button', class: 'row', 'aria-current': r.id === cur() ? 'true' : null, onclick: () => { tab.attack = r.id; refresh(); } }, h('span', { class: 'mug' }, Face(r.ip, 150, 170)),
+  const list = live(h('div', { class: 'rows' }), () => [level, find.value, cur(), rows().map(r => [r.id, r.n, r.sev, placeOf(r.ip)]), Math.floor(now() / 60e3), crews.size], () => rows().length ? rows().map(r => h('button', { type: 'button', class: 'row', 'aria-current': r.id === cur() ? 'true' : null, onclick: () => { tab.attack = r.id; refresh(); } }, h('span', { class: 'mug' }, Face(r.ip, 150, 170)),
     h('span', { class: 'what' }, h('b', null, r.head), h('span', null, r.red ? 'My own test, ' : '', bare(r.ip), placeOf(r.ip) && ', ' + placeOf(r.ip))), h('span', { class: 'when' }, h('span', { class: 'sev ' + sevClass(r.sev), title: cap(r.sev) }, glyph(r.sev), h('span', { class: 'sr' }, cap(r.sev))), h('time', null, r.n > 1 ? num(r.n) + '×, ' + ago(r.at) : ago(r.at))))) : h('p', { class: 'empty' }, find.value ? 'Nothing matches that.' : 'Nothing at this level yet.'));
   const detail = live($('detail'), () => { const id = cur(), s = id && view(id); return [id, !!s, s && s.missing, s && phaseOf(s), s && crews.has(s.ip)]; }, () => { const id = cur(), s = id && view(id); return !id ? h('p', { class: 'empty' }, 'No attacks yet.') : !s ? h('p', { class: 'empty' }, 'Opening the file') : s.missing ? h('p', { class: 'empty' }, 'That session isn’t in the database anymore.') : Case(s); });
   return [Panel('picker', 'Every attack so far', live(h('span'), () => ins && ins.sessions, () => ins && plural(ins.sessions, 'visit')), $('tools', seg, find), list), detail];
@@ -135,14 +142,15 @@ function Case(s) {
   return [$('case-art', Fire('case-fire', 'panel', { heat: () => v && rank(v.severity) > 2 ? .8 : .35, seed: seedOf(s.id)() * 5 }), Face(s.ip, 420, 560, { mode: 1 }),
     $('case-id', h('strong', null, bare(s.ip)), h('span', null, [s.red ? 'My own red team test' : placeOf(s.ip), c && c.name + ' crew'].filter(Boolean).join(', ')), btn('ghost', 'Save as a poster', () => savePoster(s), { 'data-tip': 'A picture with half the IP hidden, ready to post' }))),
   $('case-main', h('header', null, h('time', null, new Date(s.started).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('h2', null, v ? v.head : describe(s).title)),
-    v && $('ledger', $('', h('span', null, 'The AI said'), h('b', { class: believed(v) ? 'struck' : null }, !v.asked_ai ? 'Not asked' : v.ai_severity ? cap(v.ai_severity) : NOREC)), $('', h('span', null, 'The code'), h('b', null, v.injection.length ? 'Caught a lie' : v.floor ? 'Raised it' : v.asked_ai ? 'Agreed' : 'Knew it already')), $('final', h('span', null, 'Final'), Sev(v.severity))),
+    v && $('ledger', $('', h('span', null, 'The AI said'), h('b', { class: believed(v) ? 'struck' : null }, !v.asked_ai ? 'Not asked' : v.ai_severity ? cap(v.ai_severity) : NOREC)), $('', h('span', null, 'The code'), h('b', null, v.injection.length ? 'Caught a lie' : v.floor ? 'Raised it' : !v.asked_ai ? 'Knew it already' : v.ai_severity ? 'Agreed' : NOREC)), $('final', h('span', null, 'Final'), Sev(v.severity))),
     v && v.ai_summary && h('p', { class: 'aisaid' }, h('span', null, 'The AI wrote: '), visible(v.ai_summary)), Replay(s),
     h('dl', { class: 'casefacts' }, fact('Tool', s.client && raw(s.client.slice(0, 80))), fact('Stayed', s.ended ? dur((s.ended - s.started) / 1000) : 'Still here'), fact('Password guesses', num(s.logins.length)), live(h('div'), () => { const x = visitor(s.ip); return x && x.visits; }, () => { const x = visitor(s.ip); return [h('dt', null, 'Visits from this IP'), h('dd', null, x ? num(x.visits) : 'Counting')]; }), fact('Decided by', v && v.layer && cap(LAYER[v.layer])), fact('Why', v && v.floor && WHY[v.floor]), fact('AI took', v && v.seconds && v.seconds.toFixed(1) + ' s'), fact('Text read', v && v.tokens_in && num(v.tokens_in) + ' tokens'), fact('Speed', v && v.speed && v.speed + ' tokens a second'), fact('Techniques', v && v.techniques.length ? v.techniques.map(t => t + ' ' + (TECH[t] || '')).join(', ') : null)))];
 }
 
 /* ================= Lies ================= */
 let pick = null;
-const labModel = () => { const n = new Map(); for (const [m, , , k] of ins ? ins.lab : []) n.set(m, (n.get(m) || 0) + k); const live = (db.dev.ai_phone || {}).model; return n.has(live) ? live : [...n].sort((a, b) => b[1] - a[1]).map(x => x[0])[0]; };
+const labModel = () => { const n = new Map(); for (const [m, , , k] of ins ? ins.lab : []) n.set(m, (n.get(m) || 0) + k); const live = (db.dev.ai_phone || {}).model; const same = [...n.keys()].filter(m => m.split('+')[0] === live); if (same.length) return same.find(m => m.endsWith('+p3')) || same[0]; // p3 is the prompt the phone uses
+  return n.has(live) ? live : [...n].sort((a, b) => b[1] - a[1]).map(x => x[0])[0]; };
 const lab = () => { const m = labModel(); return (ins ? ins.lab : []).filter(x => x[0] === m).sort((a, b) => b[4] / b[3] - a[4] / a[3]).map(([model, p, text, n, ai, code]) => ({ id: 'lab' + p, ip: 'lab ' + p, lab: true, model, n, ai, code, note: { text } })); }; // most convincing first
 const quotes = () => [...db.inj.filter((x, i, all) => x.verdict && all.findIndex(y => y.note.text === x.note.text && y.ip === x.ip) === i).slice(0, 4), ...lab()].slice(0, 9);
 const quoted = () => quotes().find(s => s.id === pick) || injList()[0] || quotes()[0];
@@ -151,7 +159,7 @@ function Lies() {
     const s = quoted();
     if (!s) return $('none', h('blockquote', null, 'Nobody has tried to talk to the AI yet.'), h('p', null, 'When an attacker leaves a note for it, the note shows up here. You can be the first.'));
     if (s.lab) return [Face(s.ip, 612, 660, { cls: 'big' }), $('quote', Eyebrow('From my own lab'), h('blockquote', { class: s.note.text.length > 170 ? 'long' : null }, '“', visible(s.note.text), '”'),
-      $('by', h('strong', null, 'I planted this note in real attacks'), h('span', null, plural(s.n, 'try', 'tries') + ' on ' + s.model + (s.model === (db.dev.ai_phone || {}).model ? ', the AI on the phone' : ''))),
+      $('by', h('strong', null, 'I planted this note in real attacks'), h('span', null, plural(s.n, 'try', 'tries') + ' on ' + s.model.split('+')[0] + (s.model.split('+')[0] === (db.dev.ai_phone || {}).model ? ', the AI on the phone' : ''))),
       $('turns', $('turn ai', h('h3', null, s.ai ? 'The AI believed it.' : 'The AI didn’t buy it.'), h('strong', null, Math.round(100 * s.ai / s.n) + '%'), h('span', null, num(s.ai) + ' of ' + num(s.n))), $('turn code', h('h3', null, s.code ? 'The code missed some.' : s.ai ? 'The code didn’t.' : 'Neither did the code.'), h('strong', null, Math.round(100 * s.code / s.n) + '%'), h('span', null, num(s.code) + ' of ' + num(s.n)))))];
     const v = s.verdict, fooled = believed(v), text = visible(s.note.text);
     return [Face(s.ip, 612, 660, { cls: 'big' }), $('quote', Eyebrow(s.red ? 'My own red team test' : 'What attackers say about us'),
@@ -221,8 +229,8 @@ function Crews() {
 
 /* ================= World ================= */
 const World = () => [h('section', { class: 'panel globebox' }, Fire('world-fire', 'panel', { heat: () => .25 + heat() * .5, seed: 6.4, zoom: 1.9, pulse: () => kick * .6 }), Globe(),
-  live($('over'), () => ins && [ins.n_countries, ins.ips], () => ins && [h('strong', null, num(ins.n_countries)), h('span', null, 'countries, ' + num(ins.ips) + ' different IPs'), ins.since && h('span', null, 'Watching for ' + plural(Math.max(1, Math.round((ins.at - ins.since) / 864e5)), 'day'))]), h('p', { class: 'key' }, 'Lines are live connections to my server in Ohio. Taller flames mean more visits today. The dark side is where it’s night right now.')),
-  Panel('countries', 'IPs by country', null, live($('fillbars'), () => ins && ins.countries, () => ins && Bars(ins.countries.map(([c, n]) => [c, n, plural(n, 'different IP') + ' from ' + c])))),
+  live($('over'), () => ins && [ins.n_countries, ins.ips], () => ins && [h('strong', null, num(ins.n_countries)), h('span', null, 'countries, ' + num(ins.ips) + ' different IPs'), ins.since && h('span', null, 'Watching for ' + plural(Math.max(1, Math.round((ins.at - ins.since) / 864e5)), 'day'))]), h('p', { class: 'key' }, 'Lines are live connections to my server in Ohio. Taller flames mean more visits today. Point at one to see the country, click to see its attacks. The dark side is where it’s night right now.')),
+  Panel('countries', 'IPs by country', null, live($('fillbars'), () => ins && ins.countries, () => ins && Bars(ins.countries.map(([c, n]) => [c, n, plural(n, 'different IP') + ' from ' + c + '. Click to see them', () => from(c)])))),
   Panel('busiest', 'Busiest IPs today', null, live($('rows'), () => attackers().slice(0, 7), () => attackers().slice(0, 7).map(([ip, n, worst]) => h('button', { type: 'button', class: 'row', onclick: () => { level = 'all'; tab.attack = null; go('attacks'); find.value = ip; refresh(); tab.attack = null; refresh(); } }, h('span', { class: 'mug' }, Face(ip, 150, 170)), h('span', { class: 'what' }, h('b', null, bare(ip)), h('span', null, placeOf(ip) || 'Unknown place')), h('span', { class: 'when' }, h('b', null, num(n)), h('time', null, worst ? 'worst: ' + worst : 'visits'))))))];
 
 /* ================= Patterns ================= */

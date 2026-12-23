@@ -8,7 +8,8 @@ const $ = (cls, ...kids) => h('div', { class: cls }, kids);
 const btn = (cls, text, onclick, more) => h('button', { type: 'button', class: cls, onclick, ...more }, text);
 
 const dur = s => s < 60 ? Math.floor(s) + ' s' : s < 3600 ? Math.floor(s / 60) + ' min' : s < 86400 ? Math.floor(s / 3600) + ' h ' + Math.floor(s % 3600 / 60) + ' min' : Math.floor(s / 86400) + (s < 172800 ? ' day ' : ' days ') + Math.floor(s % 86400 / 3600) + ' h';
-const placeOf = ip => db.places && db.places[ip] ? db.places[ip][0] : '';
+const spotOf = ip => db.places && db.places[ip] || ins && ins.places[ip] || null;
+const placeOf = ip => (spotOf(ip) || [''])[0];
 const land = ip => placeOf(ip).split(', ').pop(); // just the country
 const plural = (n, one, many = one + 's') => num(n) + ' ' + (n === 1 ? one : many);
 
@@ -196,13 +197,20 @@ function sunAt(t) { // the point on Earth where the sun is straight overhead
   const d = new Date(t), hours = d.getUTCHours() + d.getUTCMinutes() / 60, day = (t - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5;
   return onBall(-23.44 * Math.cos(2 * Math.PI * (day + 10) / 365.25), (12 - hours) * 15);
 }
-const globe = { spin: 1.1, tilt: .38, v: .0016, drag: null, arcs: [] };
+const globe = { spin: 1.1, tilt: .38, v: .0016, drag: null, moved: 0, hover: null, marks: [], arcs: [] };
 function Globe() {
   const el = h('canvas', { class: 'globe', role: 'img', 'aria-label': 'Globe with the places attacks came from in the last day. Drag to turn it.' });
   el.near = false; seen.observe(el);
-  el.addEventListener('pointerdown', e => { globe.drag = [e.clientX, e.clientY]; el.setPointerCapture(e.pointerId); });
-  el.addEventListener('pointermove', e => { if (!globe.drag) return; globe.v = (e.clientX - globe.drag[0]) * .004; globe.spin += globe.v; globe.tilt = Math.max(-.6, Math.min(1.1, globe.tilt + (e.clientY - globe.drag[1]) * .003)); globe.drag = [e.clientX, e.clientY]; });
-  el.addEventListener('pointerup', () => { globe.drag = null; }); el.addEventListener('pointercancel', () => { globe.drag = null; });
+  const aim = e => { // the flame or line under the pointer, within a few pixels
+    const r = el.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top; let best = null, near = 11;
+    for (const m of globe.marks) { const dx = m.b[0] - m.a[0], dy = m.b[1] - m.a[1], t = Math.max(0, Math.min(1, ((x - m.a[0]) * dx + (y - m.a[1]) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(x - m.a[0] - t * dx, y - m.a[1] - t * dy); if (d < near) { near = d; best = m; } }
+    globe.hover = best && best.name; el.style.cursor = best ? 'pointer' : '';
+    if (best) el.dataset.tip = best.name + (best.n ? ', ' + plural(best.n, 'visit') + ' in the last day' : ', connecting now') + '. Click to see them'; else delete el.dataset.tip;
+  };
+  el.addEventListener('pointerdown', e => { globe.drag = [e.clientX, e.clientY]; globe.moved = 0; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => { if (!globe.drag) return aim(e); globe.moved += Math.hypot(e.clientX - globe.drag[0], e.clientY - globe.drag[1]); globe.v = (e.clientX - globe.drag[0]) * .004; globe.spin += globe.v; globe.tilt = Math.max(-.6, Math.min(1.1, globe.tilt + (e.clientY - globe.drag[1]) * .003)); globe.drag = [e.clientX, e.clientY]; });
+  el.addEventListener('pointerleave', () => { globe.hover = null; delete el.dataset.tip; });
+  el.addEventListener('pointerup', e => { const click = globe.drag && globe.moved < 5; globe.drag = null; if (click) { aim(e); if (globe.hover) from(globe.hover); } }); el.addEventListener('pointercancel', () => { globe.drag = null; });
   globe.el = el; return el;
 }
 function turnGlobe(force) {
@@ -211,7 +219,8 @@ function turnGlobe(force) {
   const box = el.getBoundingClientRect(), k = Math.min(2, devicePixelRatio || 1), W = Math.round(box.width * k), H = Math.round(box.height * k);
   if (!W || !H) return;
   if (el.width !== W || el.height !== H) { el.width = W; el.height = H; }
-  if (!globe.drag && !still) { globe.v += (.0016 - globe.v) * .03; globe.spin += globe.v; }
+  if (globe.hover) globe.v = 0; // hold still while something is pointed at
+  if (!globe.drag && !still && !globe.hover) { globe.v += (.0016 - globe.v) * .03; globe.spin += globe.v; }
   const c = el.getContext('2d'), R = Math.min(W * .43, H * .43), X = W / 2, Y = H / 2, cs = Math.cos(globe.spin), sn = Math.sin(globe.spin), ct = Math.cos(globe.tilt), st = Math.sin(globe.tilt);
   const put = ([x, y, z], r = 1) => { const a = x * cs + z * sn, b = z * cs - x * sn; return [X + a * R * r, Y - (y * ct - b * st) * R * r, y * st + b * ct]; };
   c.clearRect(0, 0, W, H);
@@ -223,11 +232,13 @@ function turnGlobe(force) {
   for (const d of DOTS) { const [x, y, z] = put(d); if (z < .02) continue; const day = Math.max(0, Math.min(1, (d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2]) * 4 + .5)); c.globalAlpha = (.2 + .75 * z) * (.3 + .7 * day); c.fillStyle = '#f3d9c8'; c.fillRect(x - s / 2, y - s / 2, s, s); }
   c.globalAlpha = 1; c.lineCap = 'round';
   const most = ins ? Math.max(1, ...ins.dots.map(d => d[3])) : 1;
-  for (const [, lat, lon, n, rk] of ins ? ins.dots : []) { // taller flame, more visits
+  globe.marks = []; const seg = (a, b, more) => globe.marks.push({ a: [a[0] / k, a[1] / k], b: [b[0] / k, b[1] / k], ...more });
+  for (const [name, lat, lon, n, rk] of ins ? ins.dots : []) { // taller flame, more visits
     const p = onBall(lat, lon), a = put(p), tall = 1.03 + .24 * Math.sqrt(n / most), b = put(p, tall);
     if (a[2] < -.05) continue;
     const g = c.createLinearGradient(a[0], a[1], b[0], b[1]); g.addColorStop(0, rk > 2 ? '#fc6522' : '#e8460f'); g.addColorStop(1, rk > 2 ? '#fff2cf' : '#febc22');
-    c.strokeStyle = g; c.lineWidth = R * .013; c.globalAlpha = Math.min(1, .3 + a[2] * 1.4); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
+    if (a[2] > .02) seg(a, b, { name, n }); const on = name === globe.hover;
+    c.strokeStyle = on ? '#fff' : g; c.lineWidth = R * (on ? .024 : .013); c.globalAlpha = on ? 1 : Math.min(1, .3 + a[2] * 1.4); c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.stroke();
   }
   const T = performance.now() / 1000;
   globe.arcs = globe.arcs.filter(a => T - a.t < 3.4);
@@ -236,7 +247,7 @@ function turnGlobe(force) {
     const A = a.p, u = (T - a.t) / 1.5, head = Math.min(1, u), tail = Math.max(0, Math.min(1, u - .75)); let prev = null;
     for (let i = 0; i <= 40; i++) {
       const m = tail + (head - tail) * i / 40, v = A.map((x, j) => x * (1 - m) + B[j] * m), L = Math.hypot(...v), q = put(v.map(x => x / L), 1 + .34 * Math.sin(Math.PI * m));
-      if (prev && (q[2] > -.1 || Math.hypot(q[0] - X, q[1] - Y) > R)) { c.globalAlpha = .25 + .75 * i / 40; c.strokeStyle = a.hot ? '#fff2cf' : '#febc22'; c.lineWidth = R * .008; c.beginPath(); c.moveTo(prev[0], prev[1]); c.lineTo(q[0], q[1]); c.stroke(); }
+      if (prev && (q[2] > -.1 || Math.hypot(q[0] - X, q[1] - Y) > R)) { if (i % 5 === 0) seg(prev, q, { name: a.name }); c.globalAlpha = .25 + .75 * i / 40; c.strokeStyle = a.hot ? '#fff2cf' : '#febc22'; c.lineWidth = R * .008; c.beginPath(); c.moveTo(prev[0], prev[1]); c.lineTo(q[0], q[1]); c.stroke(); }
       prev = q;
     }
   }
@@ -244,7 +255,7 @@ function turnGlobe(force) {
   if (t[2] > 0) { c.globalAlpha = 1; c.fillStyle = '#fff'; c.beginPath(); c.arc(t[0], t[1], R * .017, 0, 7); c.fill(); c.strokeStyle = '#fff'; c.lineWidth = R * .005; const w = (T * .6) % 1; c.globalAlpha = 1 - w; c.beginPath(); c.arc(t[0], t[1], R * (.02 + .07 * w), 0, 7); c.stroke(); }
   c.globalAlpha = 1;
 }
-const fly = e => { const p = db.places[e.ip]; if (p && p.length > 2) globe.arcs.push({ p: onBall(p[1], p[2]), t: performance.now() / 1000, hot: e.type === 'login_tried' && e.worked }); };
+const fly = e => { const p = spotOf(e.ip); if (p && p.length > 2) globe.arcs.push({ name: p[0], p: onBall(p[1], p[2]), t: performance.now() / 1000, hot: e.type === 'login_tried' && e.worked }); };
 
 /* ---------- Wanted poster: a picture to keep or share. The IP is half hidden ---------- */
 const hideIp = ip => ip.split('.').length === 4 ? ip.split('.').slice(0, 2).join('.') + '.x.x' : 'hidden';
