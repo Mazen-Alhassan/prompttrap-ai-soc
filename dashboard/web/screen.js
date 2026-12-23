@@ -6,10 +6,11 @@ async function stayOn() { // keep the phone from going to sleep
   if (tab.now !== 'screen' || document.hidden || awake && !awake.released || !navigator.wakeLock) return;
   awake = await navigator.wakeLock.request('screen').catch(() => null);
 }
+const sideways = matchMedia('(orientation: landscape)');
 const isFull = () => !!document.fullscreenElement;
 function Screen() {
   const face = $('hero-face');
-  onTick(face, () => { const s = star(), key = s && s.ip + crews.has(s.ip); if (!s || tab.now !== 'screen' || face.key === key) return; face.key = key; const el = Face(s.ip, 640, 900, { mode: 1 }), old = face.lastChild; face.append(el); if (old) setTimeout(() => old.remove(), 1200); });
+  onTick(face, () => { if (sideways.matches) { if (face.key) { face.key = null; fill(face); } return; } const s = star(), key = s && s.ip + crews.has(s.ip); if (!s || tab.now !== 'screen' || face.key === key) return; face.key = key; const el = Face(s.ip, 640, 900, { mode: 1 }), old = face.lastChild; face.append(el); if (old) setTimeout(() => old.remove(), 1200); });
   const when = s => ago(rerun.s ? rerun.s.started : s.started);
   const tag = live($('s-tag'), () => { const s = star(); return [db.offline, s && [s.replay, phaseOf(s), s.in, !!s.ended, s.red, s.replay ? when(s) : 0]]; }, () => {
     const s = star();
