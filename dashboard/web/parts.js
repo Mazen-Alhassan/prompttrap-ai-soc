@@ -120,10 +120,13 @@ function allCases() {
   caseKey = key; return caseList = [...all.values()].sort((a, b) => b.at - a.at);
 }
 
-/* ---------- Replays: while nobody is here, the latest break-ins play again, labeled as replays ---------- */
+/* ---------- Replays: while nobody is here, the newest break-ins play again, labeled as replays ---------- */
 const rerun = { i: -1, s: null, act: null, from: 0 };
 const events = s => [...s.logins.map(([t, u, p, ok]) => ({ t, k: ok ? 'ok' : 'fail', raw: u + ' / ' + p })), ...s.cmds.map(([t, c, plain, more]) => ({ t, k: 'cmd', raw: c, plain, more }))].sort((a, b) => a.t - b.t);
-const worthy = () => { const all = allCases().filter(c => c.cmds), top = all.filter(c => rank(c.sev) > 2).slice(0, 8); return top.length > 2 ? top : [...top, ...all.filter(c => rank(c.sev) === 2)].slice(0, 8); };
+const worthy = () => { // the last day's break-ins first, then the newest serious ones, then anything else that typed
+  const all = allCases().filter(c => c.cmds), day = c => now() - c.at < 864e5, order = c => day(c) ? 2 : rank(c.sev) > 2 ? 1 : 0;
+  return all.map(c => [c, order(c)]).sort((a, b) => b[1] - a[1] || b[0].at - a[0].at).slice(0, 5).map(x => x[0]);
+};
 function nextRerun() { rerun.i++; rerun.s = rerun.act = null; }
 function replay() {
   const list = worthy(); if (!list.length) return null;
