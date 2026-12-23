@@ -17,7 +17,7 @@ let ins = null, crews = new Map();
 async function ask() {
   try {
     const x = await getJSON('/api/insight');
-    ins = x; crews = new Map(x.crews.flatMap(c => c.members.map(([ip]) => [ip, c])));
+    ins = x; for (const [ip, p] of Object.entries(x.places)) db.places[ip] = db.places[ip] || p; crews = new Map(x.crews.flatMap(c => c.members.map(([ip]) => [ip, c])));
     for (const c of x.crews) for (const [ip, , place] of c.members) if (place && !db.places[ip]) db.places[ip] = [place];
   } catch { /* the page keeps the last answer */ }
 }
@@ -110,6 +110,40 @@ function Line(name, values, { unit = '%', lo = 0, hi = 100 } = {}) { // one read
   return $('line', $('read', h('span', null, name + ', 24 h'), read, when), plot, $('range', h('span', null, 'Low ' + show(Math.min(...known))), h('span', null, 'High ' + show(Math.max(...known)))));
 }
 
+/* ---------- Every attack so far: the slow count, brought up to date by the live one ---------- */
+let caseKey = '', caseList = [];
+function allCases() {
+  const key = (ins ? ins.at : 0) + '.' + db.news; if (key === caseKey) return caseList;
+  const id = r => [r.ip, r.red, r.sev, r.head].join('|'), all = new Map((ins ? ins.cases : []).map(r => [id(r), r]));
+  for (const r of db.sum ? db.sum.alerts : []) { const c = all.get(id(r)); if (!c || r.at > c.at) all.set(id(r), { ...r, n: Math.max(r.n, c ? c.n : 0) }); }
+  caseKey = key; return caseList = [...all.values()].sort((a, b) => b.at - a.at);
+}
+
+/* ---------- Replays: while nobody is here, the latest break-ins play again, labeled as replays ---------- */
+const rerun = { i: -1, s: null, act: null, from: 0 };
+const events = s => [...s.logins.map(([t, u, p, ok]) => ({ t, k: ok ? 'ok' : 'fail', raw: u + ' / ' + p })), ...s.cmds.map(([t, c, plain, more]) => ({ t, k: 'cmd', raw: c, plain, more }))].sort((a, b) => a.t - b.t);
+const worthy = () => { const all = allCases().filter(c => c.cmds), top = all.filter(c => rank(c.sev) > 2).slice(0, 8); return top.length > 2 ? top : [...top, ...all.filter(c => rank(c.sev) === 2)].slice(0, 8); };
+function nextRerun() { rerun.i++; rerun.s = rerun.act = null; }
+function replay() {
+  const list = worthy(); if (!list.length) return null;
+  const T = performance.now() / 1000;
+  if (rerun.i < 0) rerun.i = 0;
+  if (!rerun.s) { // load the next one, keep the last picture up until it's here
+    const s = view(list[rerun.i % list.length].id); if (!s) return rerun.act;
+    if (s.missing || !s.verdict) { rerun.i++; return rerun.act; }
+    let at = 1.2, was = null; const ev = events(s), fast = Math.max(1, ev.length / 22); // long ones play faster
+    rerun.beats = ev.map(e => { at += was == null ? 0 : Math.max(.7, Math.min(2.6, e.t - was)) / fast; was = e.t; return at; });
+    Object.assign(rerun, { s, from: T, end: at + 1.6, k: '' });
+  }
+  const s = rerun.s, t = T - rerun.from, n = rerun.beats.filter(b => b <= t).length, read = s.verdict.asked_ai ? 5 : 0;
+  const phase = t < rerun.end ? 'open' : t < rerun.end + read ? 'analyzing' : 'done';
+  if (t > rerun.end + read + 15) { nextRerun(); return replay() || s; }
+  const k = n + phase; if (k === rerun.k) return rerun.act;
+  rerun.k = k;
+  const ev = events(s).slice(0, n), logins = s.logins.slice(0, ev.filter(e => e.k !== 'cmd').length), cmds = s.cmds.slice(0, ev.filter(e => e.k === 'cmd').length);
+  return rerun.act = { ...s, replay: true, logins, cmds, wrong: logins.filter(l => !l[3]).length, n_cmds: phase === 'open' ? cmds.length : s.n_cmds, in: logins.some(l => l[3]), verdict: phase === 'done' ? s.verdict : null, phase, readAt: now(), ended: phase === 'open' ? null : s.ended };
+}
+
 /* ---------- Heat: how busy the honeypot is right now, from 0 to 1 ---------- */
 let kick = 0;
 let lapse = null; // set while the day is being played back
@@ -120,6 +154,7 @@ function heat() {
   const recent = Object.values(db.sum ? db.sum.minutes : {}).slice(-5).reduce((a, b) => a + b, 0) / 5;
   const base = .3 + Math.min(.2, recent * .06);
   if (s && s.verdict && rank(s.verdict.severity) > 2) return .92;
+  if (!s && rerun.act) return rerun.act.verdict ? rank(rerun.act.verdict.severity) > 2 ? .75 : .5 : .55;
   return Math.min(1, inside ? .66 + .12 * inside : floodRow() ? .8 : s ? .52 : base);
 }
 

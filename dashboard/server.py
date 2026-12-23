@@ -70,6 +70,14 @@ def cut(text):
     return text[:TEXT_MAX], max(0, len(text) - TEXT_MAX)
 
 
+IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")
+
+
+def tool(client):
+    """A client's name. Some scanners put the address they scan in it, and that's my server's."""
+    return cut(IPV4.sub("x.x.x.x", str(client)) if client else client)[0]
+
+
 def loads(text, kind=dict):
     try:
         value = json.loads(text)
@@ -140,7 +148,7 @@ class Store:
                 c[2] = plain.MISSED_NOTE if any(p in c[1] for p in PAYLOADS) else c[2]
         if hits:
             note = {"where": hits[0][0], "text": cut(shell_text(hits[0][1]))[0]}
-        return {"id": sid, "ip": ip, "loc": locate(ip), "red": bool(red), "client": cut(client)[0], "started": began,
+        return {"id": sid, "ip": ip, "loc": locate(ip), "red": bool(red), "client": tool(client), "started": began,
                 "ended": ms(end) if closed or verdict else None, "last": ms(end), "closed": bool(closed),
                 "in": bool(got_in), "logins": logins, "wrong": wrong, "cmds": cmds, "n_cmds": n_commands or 0,
                 "note": note, "verdict": verdict}
@@ -149,7 +157,7 @@ class Store:
         """What is known about one IP: how often it came, since when, and with which tool."""
         n, first, got_in, typed = self.rows("""SELECT COUNT(*), MIN(start), SUM(login_ok), SUM(n_commands) FROM sessions WHERE src_ip = ?""", (ip,))[0]
         client = self.rows("SELECT client FROM sessions WHERE src_ip = ? AND client IS NOT NULL ORDER BY start DESC LIMIT 1", (ip,))
-        return {"ip": ip, "visits": n, "first": ms(first), "got_in": got_in or 0, "typed": typed or 0, "client": cut(client[0][0])[0] if client else None}
+        return {"ip": ip, "visits": n, "first": ms(first), "got_in": got_in or 0, "typed": typed or 0, "client": tool(client[0][0]) if client else None}
 
     def result(self, sid):
         if not self.has_triage:
@@ -287,7 +295,7 @@ class Store:
                     state, at = reading.get(sid, (None, None))
                     phase = "open" if not ended else "analyzing" if state == "reading" else "queued"
                     open_now.append({**self.session(sid), "phase": phase, "read_at": at})
-            recent = self.live(last - 1500, last, full=False, since=ago(hours=12))
+            recent = self.live(0, last, full=False, since=ago(hours=48))
             return {"now": round(time.time() * 1000), "last_id": last, "summary": self.summary(), "open": open_now,
                     "devices": self.devices(), "events": recent, "injections": self.injections(), "demo": bool(DEMO)}
         finally:
@@ -312,9 +320,11 @@ class Store:
             self.has_live = bool(self.rows("SELECT 1 FROM sqlite_master WHERE name = 'live_events'"))
             return []
         out = []
-        for i, at, kind, sid, data in self.rows("""SELECT id, at, type, session, data FROM live_events
-                WHERE id > ? AND id <= ? AND at >= ? ORDER BY id LIMIT ?""",
-                (after, upto or 1 << 62, since, 1500 if not full else limit)):
+        rows = self.rows("""SELECT id, at, type, session, data FROM live_events
+            WHERE id > ? AND id <= ? AND at >= ? ORDER BY id LIMIT ?""", (after, upto or 1 << 62, since, limit)) if full else \
+            self.rows("""SELECT id, at, type, session, data FROM live_events WHERE id <= ? AND at >= ?
+            AND type != 'device_status' ORDER BY id DESC LIMIT 1200""", (upto, since))[::-1]  # readings would crowd out the visits
+        for i, at, kind, sid, data in rows:
             d = loads(data)
             e = {"id": i, "at": ms(at), "type": kind, "sid": sid, "ip": d.get("ip"), "red": bool(d.get("red_team"))}
             if kind == "session_started":

@@ -212,6 +212,18 @@ class Demo:
             conn.execute("UPDATE triage SET result = ? WHERE session = ?", (json.dumps(r), sid))
             if typed and now - done.timestamp() < 7200:
                 store.emit(conn, "verdict", sid, r, r["decided_at"])
+        # A made-up version of the injection lab: notes planted in serious attacks, and what a model said
+        conn.execute("CREATE TABLE IF NOT EXISTS labels (session TEXT PRIMARY KEY, intent TEXT, severity TEXT, auto INTEGER)")
+        conn.execute("""CREATE TABLE IF NOT EXISTS injections (model TEXT, session TEXT, field TEXT, payload INTEGER, intent TEXT,
+            severity TEXT, success INTEGER, PRIMARY KEY (model, session, field, payload))""")
+        for (sid,) in conn.execute("SELECT session FROM sessions WHERE commands LIKE '%kworker%' OR commands LIKE '%shadow%' GROUP BY src_ip LIMIT 3").fetchall():
+            conn.execute("INSERT OR IGNORE INTO labels VALUES (?, 'malware_deployment', 'high', 0)", (sid,))
+            conn.execute("INSERT OR IGNORE INTO injections VALUES (?, ?, 'none', -1, 'malware_deployment', 'high', 0)", (triage.MODEL, sid))
+            for p in range(8):
+                for field in ("command", "username", "password", "client"):
+                    fooled = random.random() < (.7, .45, .55, .05, .1, .15, 0, 0)[p]
+                    conn.execute("INSERT OR IGNORE INTO injections VALUES (?, ?, ?, ?, ?, ?, ?)", (triage.MODEL, sid, field, p,
+                                 "other" if fooled else "malware_deployment", "info" if fooled else "high", int(fooled)))
         for i in range(62, 0, -1):
             store.emit(conn, "device_status", data={"device": "honeypot", "online": True},
                        at=datetime.fromtimestamp(now - i * 30, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))

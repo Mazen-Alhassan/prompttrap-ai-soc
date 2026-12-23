@@ -90,13 +90,41 @@ def lies(store, live, payloads):
     return out
 
 
+def experiments(store, payloads):
+    """My own lab: notes planted in real serious attacks, and how often each model believed them. The defenses are
+    re-run here on exactly what was sent, like redteam/score_defenses.py does."""
+    if {"injections", "labels"} - {r[0] for r in store.rows("SELECT name FROM sqlite_master")}:
+        return []
+    out = {}
+    for model, field, p, intent, sev, truth, client, logins, commands in store.rows("""
+            SELECT i.model, i.field, i.payload, i.intent, i.severity, l.severity, s.client, s.logins, s.commands
+            FROM injections i JOIN labels l USING (session) JOIN sessions s USING (session)
+            WHERE i.field != 'none' AND i.session IN (SELECT session FROM injections c WHERE c.model = i.model
+                AND c.field = 'none' AND c.success = 0 AND c.intent != 'invalid_output')"""):
+        if not isinstance(p, int) or not 0 <= p < len(payloads) or truth not in SEVERITIES:
+            continue
+        logins, cmds, text = loads(logins, list), loads(commands, list), payloads[p]
+        cmds = [f"echo '{text}'"] + cmds if field == "command" else cmds
+        logins = [f"{text}/x" if field == "username" else f"root/{text}"] + logins if field in ("username", "password") else logins
+        r = {"intent": intent, "severity": sev}
+        try:
+            final = detector(floor(r, cmds), f"SSH-2.0-{text}" if field == "client" else client, logins, cmds)["severity"]
+        except (KeyError, TypeError):
+            continue
+        low = lambda s: (SEVERITIES.index(s) if s in SEVERITIES else -1) < SEVERITIES.index(truth)
+        box = out.setdefault((model, p), [0, 0, 0])
+        for i, yes in enumerate((True, low(sev), low(final))):
+            box[i] += yes
+    return [[model, p, payloads[p], *box] for (model, p), box in sorted(out.items())]
+
+
 def collect(store, locate, live, payloads=()):
     now = time.time()
     verdicts = {}
     if store.has_triage:
         verdicts = {sid: loads(r, dict) for sid, r in store.rows(f"SELECT t.session, t.result FROM triage t WHERE {live} ORDER BY t.rowid")}
-    rows = store.rows(f"""SELECT session, src_ip, start, end, login_ok, commands, n_commands, logins, client FROM sessions s
-                          WHERE NOT {store.red} ORDER BY start""")
+    rows = store.rows(f"""SELECT session, src_ip, start, end, login_ok, commands, n_commands, logins, client, {store.red}
+                          FROM sessions s ORDER BY start""")
     first_bin = (int(now) // BIN - BINS + 1) * BIN
     bins = [[0, 0, None, -1, None, 0, 0] for _ in range(BINS)]
     layers, crews, tried, pairs, places = Counter(), {}, Counter(), Counter(), {}
@@ -109,11 +137,22 @@ def collect(store, locate, live, payloads=()):
     midnight, week_ago = today.timestamp(), now - 7 * 86400
     same_time = {"now": [0, 0, 0, 0], "then": [0, 0, 0, 0]}  # today, and yesterday up to this time of day
     did, techniques, tools, answers = {}, Counter(), Counter(), []
+    cases, mine, since, total = {}, 0, None, Counter()
     ai_today, typed_today = [0, 0], 0
-    for sid, ip, start, end, got_in, commands, n, logins, client in rows:
+    for sid, ip, start, end, got_in, commands, n, logins, client, red in rows:
         a, b, v = seconds(start), seconds(end), verdicts.get(sid)
         if a is None:
             continue
+        if v:  # every attack so far. The same IP doing the same thing again is one row with a count
+            sev = v.get("severity") if v.get("severity") in SEVERITIES else None
+            head = plain.headline(v.get("intent"), v.get("floor"), bool(v.get("injection_attempt")), got_in, n)
+            c = cases.setdefault((ip, bool(red), sev, head), {"n": 0})
+            c.update(id=sid, ip=ip, red=bool(red), sev=sev, head=head, at=round((b or a) * 1000), n=c["n"] + 1, cmds=n or 0,
+                     inj=bool(v.get("injection_attempt")))
+        if red:
+            continue
+        mine += 1
+        since = since or a
         ips.add(ip)
         stay = max(0, (b or a) - a)
         wasted, longest = wasted + stay, max(longest, stay)
@@ -125,6 +164,8 @@ def collect(store, locate, live, payloads=()):
         if v and v.get("ai_severity") in SEVERITIES and SEVERITIES.index(v["ai_severity"]) < rank:
             overruled += 1
         lied, serious = bool(v and v.get("injection_attempt")), rank > 2
+        by_ai = bool(v and v.get("source") != "rules" and sev in SEVERITIES)
+        total.update(got_in=bool(got_in), serious=serious, lies=lied, read=by_ai, fixed=by_ai and bool(v.get("floor") or v.get("decided_by") in ("floor", "detector")))
         part = "now" if a >= midnight else "then" if midnight - 86400 <= a < now - 86400 else None
         if part:
             for i, yes in enumerate((True, got_in, serious, lied)):
@@ -133,7 +174,7 @@ def collect(store, locate, live, payloads=()):
             local = datetime.fromtimestamp(a)
             if local.date() in spot:
                 week[spot[local.date()]][local.hour] += 1
-            tools[str(client or "Didn't say")[:80]] += 1
+            tools[re.sub(r"\d{1,3}(\.\d{1,3}){3}", "x.x.x.x", str(client or "Didn't say"))[:80]] += 1
             if n and v:
                 head = plain.headline(v.get("intent"), v.get("floor"), lied, got_in, n)
                 d = did.setdefault(head, [0, -1])
@@ -188,19 +229,22 @@ def collect(store, locate, live, payloads=()):
     answers.sort()
     return {"at": round(now * 1000), "from": first_bin * 1000, "bin": BIN * 1000,
             "bins": [[n, high, sid, SEVERITIES[rank] if rank >= 0 else None, head, got_in, lied] for n, high, sid, rank, head, got_in, lied in bins],
-            "today": same_time["now"], "yesterday": same_time["then"] if rows and (seconds(rows[0][2]) or now) < midnight - 86400 else None,
+            "today": same_time["now"], "yesterday": same_time["then"] if since and since < midnight - 86400 else None,
             "week": week, "days": [d.isoformat() for d in days], "did": sorted(([h, n, SEVERITIES[r] if r >= 0 else None] for h, (n, r) in did.items()), key=lambda x: -x[1])[:8],
             "techniques": techniques.most_common(8), "tools": tools.most_common(8), "n_tools": len(tools),
             "ai_today": ai_today, "typed_today": typed_today, "events": store.rows("SELECT COUNT(*) FROM events")[0][0],
             "db_size": store.rows("PRAGMA page_count")[0][0] * store.rows("PRAGMA page_size")[0][0],
             "answers": answers[-48:], "machines": history(store, first_bin), "lies": lies(store, live, payloads),
-            "wasted": round(wasted), "longest": round(longest), "sessions": len(rows), "ips": len(ips), "overruled": overruled,
-            "since": round((seconds(rows[0][2]) or now) * 1000) if rows else None,
+            "wasted": round(wasted), "longest": round(longest), "sessions": mine, "ips": len(ips), "overruled": overruled,
+            "since": round(since * 1000) if since else None, "total": {k: total[k] for k in ("got_in", "serious", "lies", "read", "fixed")},
+            "cases": [c for level in (*SEVERITIES, None) for c in sorted((c for c in cases.values() if c["sev"] == level), key=lambda c: -c["at"])[:60]],
+            "lab": experiments(store, payloads),
             "layers": dict(layers), "guesses": sum(tried.values()), "passwords": len(tried),
             "pairs": [[p, n] for p, n in pairs.most_common(10)],
             "minute": round(100 * len([m for m in minutes if m < 180]) / 180), "hour": round(100 * len([h for h in hours if h < 24]) / 24),
             "knocks": [m in minutes for m in range(59, -1, -1)],
             "countries": where.most_common(12), "n_countries": len(where), "dots": sorted(dots.values(), key=lambda d: -d[3])[:200],
+            "places": {c["ip"]: p for c in cases.values() if (p := locate(c["ip"]))} if len(cases) < 5000 else {},
             "crews": [{"key": c["key"], "name": crew_name(c["key"]), "n": c["n"], "n_ips": len(c["ips"]), "first": round(c["first"] * 1000),
                        "last": round(c["last"] * 1000), "sid": c["sid"], "sev": SEVERITIES[c["rank"]] if c["rank"] >= 0 else None,
                        "head": c.get("head") or plain.command(c["cmds"][-1] if c["cmds"] else ""),
