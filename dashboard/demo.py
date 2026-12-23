@@ -253,9 +253,9 @@ class Demo:
         self.heat += (41 - self.heat) * .12 if work else (33.5 - self.heat) * .06
         say = lambda device, online, **data: store.emit(conn, "device_status", data={**(data if online else {}), "device": device, "online": online})
         say("honeypot", pot, cpu=round(wave(2, 11)), mem=wave(.7, .8), mem_total=1.8, disk=31, cores=2, up=1641600 + now % 86400)
-        say("laptop", True, name="Demo laptop", cpu=round(wave(9, 34)), mem=wave(5.1, 5.6), mem_total=15.5, temp=wave(47, 56), disk=38, cores=8,
+        say("laptop", True, name="HP EliteBook 840 (sample)", cpu=round(wave(9, 34)), mem=wave(5.1, 5.6), mem_total=15.5, temp=wave(47, 56), disk=38, cores=8,
             battery=100, charging=True, up=518400 + now % 86400)
-        say("ai_phone", ai_on, model=triage.MODEL, battery=86, charging=True, temp=round(self.heat, 1), mem=wave(3.9, 4.1) if work else wave(2.4, 2.6),
+        say("ai_phone", ai_on, model=triage.MODEL, name="Samsung Galaxy S20 FE", android=13, battery=86, charging=True, temp=round(self.heat, 1), mem=wave(3.9, 4.1) if work else wave(2.4, 2.6),
             mem_total=5.5, disk=22, cores=8)
 
     def analyst(self):

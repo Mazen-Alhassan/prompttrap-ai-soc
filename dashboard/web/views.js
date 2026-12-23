@@ -17,7 +17,7 @@ function Nav() {
   const listen = btn('cell', 'Listen', () => { toggleSound(); listen.setAttribute('aria-pressed', String(sound.on)); setText(listen, sound.on ? 'Listening' : 'Listen'); }, { 'aria-pressed': 'false', 'data-tip': 'Hear every password guess as a knock on the door' });
   return h('header', { class: 'nav' }, h('div', { class: 'brand' }, h('i', { class: 'orb' }), 'PromptTrap'),
     h('nav', { 'aria-label': 'Tabs' }, Object.entries(VIEWS).map(([k, v]) => h('button', { type: 'button', class: 'cell tab', 'data-tab': k, onclick: () => go(k) }, v.name))),
-    live(h('span', { class: 'state', role: 'status' }), () => { const s = status(); return [s.k, s.title, s.red]; }, () => { const s = status(); return [h('i', { class: 'dot k-' + s.k }), (s.red ? 'Red team test. ' : '') + Say(s.title)]; }), listen);
+    live(h('span', { class: 'state', role: 'status' }), () => { const s = status(); return [s.k, s.title, s.red]; }, () => { const s = status(); return [h('i', { class: 'dot k-' + s.k }), (s.red ? 'Red team test. ' : '') + Say(s.title)]; }), onTick(h('time', { class: 'clock', 'data-tip': 'The time on the laptop' }), x => setText(x, clock(now()))), listen);
 }
 
 /* ================= Live ================= */
@@ -72,7 +72,12 @@ function Session() { // what they type, what it means, and what the AI and the c
     if (!v) return phaseOf(s) === 'analyzing' ? [h('p', null, onTick(h('b'), x => setText(x, 'The AI has been reading for ' + Math.floor(Math.max(0, now() - (s.readAt || now())) / 1000) + ' s'))), onTick(Comb(60, 0, 'think'), x => { const k = Math.min(60, Math.max(0, now() - (s.readAt || now())) / 1000 * 3); [...x.children].forEach((i, j) => i.classList.toggle('on', j < k)); })] : h('p', null, phaseOf(s) === 'open' ? 'The verdict comes after they leave.' : 'Waiting for the AI.');
     return [h('p', null, h('b', null, v.head + '. '), v.floor && WHY[v.floor] ? WHY[v.floor] + '.' : ''), v.ai_summary && h('p', { class: 'aisaid' }, h('span', null, believed(v) ? 'What the AI believed: ' : 'What the AI wrote: '), visible(v.ai_summary)), Arrow('Open the full case', () => openAttack(s.id))];
   });
-  return Panel('session', null, null, steps, list, verdict);
+  const profile = live($('profile'), () => { const s = star(), v = s && visitor(s.ip); return s && [s.id, s.client, s.cmds.length, v && [v.visits, v.first, v.client]]; }, () => {
+    const s = star(); if (!s) return null;
+    const v = visitor(s.ip), tool = s.client || v && v.client, r = rhythm(s);
+    return [['Tool', tool ? toolOf(tool) : 'Not known yet', tool ? visible(tool.replace(/^SSH-2\.0-/, '').slice(0, 40)) : ''], ['Been here', v ? v.visits < 2 ? 'First time' : nth(v.visits) + ' visit' : '', v && v.visits > 1 ? 'First came ' + ago(v.first) : 'New to us'], ['Typing', r ? r[0] : 'Too little to tell', r ? r[1] : '']].map(([k, a, b]) => $('', h('span', null, k), h('b', null, a), h('small', null, b)));
+  });
+  return Panel('session', null, null, steps, list, profile, verdict);
 }
 function Feed(cls = '') {
   const NAME = r => ({ connect: 'Knocked', fail: r.n === 1 ? 'Guessed a password' : 'Guessed ' + num(r.n) + ' passwords', ok: 'Got in', cmd: 'Typed a command', end: 'Left', verdict: r.inj ? 'Lied to the AI' : 'Rated ' + (r.sev || 'nothing') })[r.kind];
@@ -135,7 +140,7 @@ function Case(s) {
   $('case-main', h('header', null, h('time', null, new Date(s.started).toLocaleString('en-US', { month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' })), h('h2', null, v ? v.head : describe(s).title)),
     v && $('ledger', $('', h('span', null, 'The AI said'), h('b', { class: believed(v) ? 'struck' : null }, !v.asked_ai ? 'Not asked' : v.ai_severity ? cap(v.ai_severity) : NOREC)), $('', h('span', null, 'The code'), h('b', null, v.injection.length ? 'Caught a lie' : v.floor ? 'Raised it' : v.asked_ai ? 'Agreed' : 'Knew it already')), $('final', h('span', null, 'Final'), Sev(v.severity))),
     v && v.ai_summary && h('p', { class: 'aisaid' }, h('span', null, 'The AI wrote: '), visible(v.ai_summary)), Replay(s),
-    h('dl', { class: 'casefacts' }, fact('Tool', s.client && raw(s.client.slice(0, 80))), fact('Stayed', s.ended ? dur((s.ended - s.started) / 1000) : 'Still here'), fact('Password guesses', num(s.logins.length)), fact('Decided by', v && v.layer && cap(LAYER[v.layer])), fact('Why', v && v.floor && WHY[v.floor]), fact('AI took', v && v.seconds && v.seconds.toFixed(1) + ' s'), fact('Text read', v && v.tokens_in && num(v.tokens_in) + ' tokens'), fact('Speed', v && v.speed && v.speed + ' tokens a second'), fact('Techniques', v && v.techniques.length ? v.techniques.map(t => t + ' ' + (TECH[t] || '')).join(', ') : null)))];
+    h('dl', { class: 'casefacts' }, fact('Tool', s.client && raw(s.client.slice(0, 80))), fact('Stayed', s.ended ? dur((s.ended - s.started) / 1000) : 'Still here'), fact('Password guesses', num(s.logins.length)), live(h('div'), () => { const x = visitor(s.ip); return x && x.visits; }, () => { const x = visitor(s.ip); return [h('dt', null, 'Visits from this IP'), h('dd', null, x ? num(x.visits) : 'Counting')]; }), fact('Decided by', v && v.layer && cap(LAYER[v.layer])), fact('Why', v && v.floor && WHY[v.floor]), fact('AI took', v && v.seconds && v.seconds.toFixed(1) + ' s'), fact('Text read', v && v.tokens_in && num(v.tokens_in) + ' tokens'), fact('Speed', v && v.speed && v.speed + ' tokens a second'), fact('Techniques', v && v.techniques.length ? v.techniques.map(t => t + ' ' + (TECH[t] || '')).join(', ') : null)))];
 }
 
 /* ================= Lies ================= */
@@ -214,7 +219,7 @@ function Crews() {
 
 /* ================= World ================= */
 const World = () => [h('section', { class: 'panel globebox' }, Fire('world-fire', 'panel', { heat: () => .25 + heat() * .5, seed: 6.4, zoom: 1.9, pulse: () => kick * .6 }), Globe(),
-  live($('over'), () => ins && [ins.n_countries, ins.ips], () => ins && [h('strong', null, num(ins.n_countries)), h('span', null, 'countries, ' + num(ins.ips) + ' different IPs')]), h('p', { class: 'key' }, 'Lines are live connections. Taller flames mean more visits today. Drag to turn it.')),
+  live($('over'), () => ins && [ins.n_countries, ins.ips], () => ins && [h('strong', null, num(ins.n_countries)), h('span', null, 'countries, ' + num(ins.ips) + ' different IPs'), ins.since && h('span', null, 'Watching for ' + plural(Math.max(1, Math.round((ins.at - ins.since) / 864e5)), 'day'))]), h('p', { class: 'key' }, 'Lines are live connections to my server in Ohio. Taller flames mean more visits today. The dark side is where it’s night right now.')),
   Panel('countries', 'IPs by country', null, live($('fillbars'), () => ins && ins.countries, () => ins && Bars(ins.countries.map(([c, n]) => [c, n, plural(n, 'different IP') + ' from ' + c])))),
   Panel('busiest', 'Busiest IPs today', null, live($('rows'), () => attackers().slice(0, 7), () => attackers().slice(0, 7).map(([ip, n, worst]) => h('button', { type: 'button', class: 'row', onclick: () => { level = 'all'; tab.attack = null; go('attacks'); find.value = ip; refresh(); tab.attack = null; refresh(); } }, h('span', { class: 'mug' }, Face(ip, 150, 170)), h('span', { class: 'what' }, h('b', null, bare(ip)), h('span', null, placeOf(ip) || 'Unknown place')), h('span', { class: 'when' }, h('b', null, num(n)), h('time', null, worst ? 'worst: ' + worst : 'visits'))))))];
 
@@ -252,7 +257,7 @@ function Machines() {
     const p = part(id), g = p && p.d ? gauge[id](p.d) : null, n = g == null ? 0 : Math.max(0, Math.min(1, g / 100)) * 72;
     return h('svg', { viewBox: '-62 -62 124 124', 'aria-hidden': 'true' }, h('circle', { r: 48, class: 'plate' }), Array.from({ length: 72 }, (_, k) => { const a = k / 72 * Math.PI * 2; return h('line', { x1: Math.sin(a) * 53, y1: -Math.cos(a) * 53, x2: Math.sin(a) * 60, y2: -Math.cos(a) * 60, class: k < n ? 'on' : null }); }), h('path', { d: SIGNS[id] }));
   }), SENDS[id] && h('span', { class: 'sends' }, SENDS[id] + ' →')),
-  live($('facts'), () => { const p = part(id); return p && [p.state, p.bad, p.facts.map(f => f.slice(0, 2)), p.does]; }, () => { const p = part(id); return p && [h('h2', null, p.name, h('span', { class: 'is ' + p.state[1] }, p.state[0])), h('p', { class: p.bad ? 'bad' : null }, p.bad || p.does), h('dl', null, p.facts.map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v))))]; }),
+  live($('facts'), () => { const p = part(id); return p && [p.state, p.bad, p.facts.map(f => f.slice(0, 2)), p.what]; }, () => { const p = part(id); return p && [h('h2', null, h('span', null, p.name, p.tag && h('small', null, p.tag)), h('span', { class: 'is ' + p.state[1] }, p.state[0], p.d && p.d.at && p.state[1] === 'up' && onTick(h('small'), x => setText(x, ago(p.d.at))))), h('p', { 'data-tip': p.does }, p.what), p.bad && h('p', { class: 'bad' }, p.bad), h('dl', null, p.facts.map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v))))]; }),
   charts[id] && live($('charts'), () => ins && [ins.machines[KEY[id]], ins.from], () => { const m = ins && ins.machines[KEY[id]]; return m ? charts[id](m) : ins && h('p', { class: 'empty' }, 'No readings in the last day.'); }));
   const answers = live($('answers'), () => ins && ins.answers, () => { if (!ins) return null; const a = ins.answers, top = Math.max(1, ...a.map(x => x[1]));
     return a.length ? a.map(([at, s, said, final, sid]) => h('button', { type: 'button', class: rank(said) < rank(final) ? 'raised' : null, vars: { '--v': s / top }, onclick: () => openAttack(sid), 'data-tip': clock(at, false) + ': took ' + s + ' s, said ' + (said || 'nothing') + (rank(said) < rank(final) ? ', the code raised it to ' + final : ''), 'aria-label': 'Answer from ' + clock(at, false) + ', ' + s + ' seconds' })) : h('p', { class: 'empty' }, 'No answers yet.'); });

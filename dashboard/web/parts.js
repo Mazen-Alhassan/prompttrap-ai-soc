@@ -22,6 +22,26 @@ async function ask() {
   } catch { /* the page keeps the last answer */ }
 }
 
+/* ---------- Who is this? One IP's past, asked for once a minute at most ---------- */
+const visitors = new Map();
+function visitor(ip) {
+  const v = visitors.get(ip);
+  if ((!v || Date.now() - v.asked > 60e3) && !db.offline) {
+    visitors.set(ip, { ...v, asked: Date.now() });
+    getJSON('/api/visitor/' + encodeURIComponent(ip)).then(x => { visitors.set(ip, { ...x, asked: Date.now() }); if (visitors.size > 200) visitors.delete(visitors.keys().next().value); }, () => {});
+  }
+  return v && v.visits ? v : null;
+}
+const TOOLS = [[/paramiko/i, 'Python script'], [/^SSH-2\.0-Go\b/, 'Go program'], [/libssh2/i, 'libssh2 program'], [/libssh/i, 'libssh program'], [/PuTTY/i, 'PuTTY on Windows'], [/JSCH/i, 'Java program'], [/AsyncSSH/i, 'Python script'], [/ZGrab|nmap|masscan/i, 'Port scanner'], [/OpenSSH/i, 'Normal SSH client']];
+const toolOf = c => { const t = TOOLS.find(([p]) => p.test(c)); return t ? t[1] : 'Unknown tool'; };
+const nth = n => num(n) + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+function rhythm(s) { // how fast the commands follow each other
+  const t = s.cmds.map(c => c[0]), gaps = t.slice(1).map((x, i) => x - t[i]).sort((a, b) => a - b);
+  if (gaps.length < 2) return null;
+  const m = gaps[gaps.length >> 1];
+  return [m < 1 ? 'Under 1 s apart' : m < 100 ? m.toFixed(1) + ' s apart' : took(m) + ' apart', m < 2 ? 'Too fast for a person' : m < 5 ? 'Probably a script' : 'Could be a person'];
+}
+
 /* ---------- Portraits. Members of one crew wear the same mask, because they run the same script ---------- */
 const queue = [];
 function Face(ip, w, hh, { mode = 0, cls = '', turn = [0, 0] } = {}) {
@@ -137,6 +157,10 @@ const DOTS = (() => {
   return out.map(([a, b]) => [Math.cos(a * f) * Math.sin(b * f), Math.sin(a * f), Math.cos(a * f) * Math.cos(b * f)]);
 })();
 const onBall = (lat, lon) => { const f = Math.PI / 180; return [Math.cos(lat * f) * Math.sin(lon * f), Math.sin(lat * f), Math.cos(lat * f) * Math.cos(lon * f)]; };
+function sunAt(t) { // the point on Earth where the sun is straight overhead
+  const d = new Date(t), hours = d.getUTCHours() + d.getUTCMinutes() / 60, day = (t - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5;
+  return onBall(-23.44 * Math.cos(2 * Math.PI * (day + 10) / 365.25), (12 - hours) * 15);
+}
 const globe = { spin: 1.1, tilt: .38, v: .0016, drag: null, arcs: [] };
 function Globe() {
   const el = h('canvas', { class: 'globe', role: 'img', 'aria-label': 'Globe with the places attacks came from in the last day. Drag to turn it.' });
@@ -160,8 +184,8 @@ function turnGlobe(force) {
   c.fillStyle = glow; c.beginPath(); c.arc(X, Y, R * 1.12, 0, 7); c.fill();
   const body = c.createRadialGradient(X - R * .38, Y - R * .45, R * .1, X, Y, R); body.addColorStop(0, '#5e1420'); body.addColorStop(.6, '#370615'); body.addColorStop(1, '#22030c');
   c.fillStyle = body; c.beginPath(); c.arc(X, Y, R, 0, 7); c.fill();
-  const s = Math.max(1, R * .0052);
-  for (const d of DOTS) { const [x, y, z] = put(d); if (z < .02) continue; c.globalAlpha = .2 + .72 * z; c.fillStyle = '#f3d9c8'; c.fillRect(x - s / 2, y - s / 2, s, s); }
+  const s = Math.max(1, R * .0052), sun = sunAt(now()); // the night side is really where it's night now
+  for (const d of DOTS) { const [x, y, z] = put(d); if (z < .02) continue; const day = Math.max(0, Math.min(1, (d[0] * sun[0] + d[1] * sun[1] + d[2] * sun[2]) * 4 + .5)); c.globalAlpha = (.2 + .75 * z) * (.3 + .7 * day); c.fillStyle = '#f3d9c8'; c.fillRect(x - s / 2, y - s / 2, s, s); }
   c.globalAlpha = 1; c.lineCap = 'round';
   const most = ins ? Math.max(1, ...ins.dots.map(d => d[3])) : 1;
   for (const [, lat, lon, n, rk] of ins ? ins.dots : []) { // taller flame, more visits

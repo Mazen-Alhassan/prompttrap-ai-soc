@@ -109,6 +109,7 @@ def collect(store, locate, live, payloads=()):
     midnight, week_ago = today.timestamp(), now - 7 * 86400
     same_time = {"now": [0, 0, 0, 0], "then": [0, 0, 0, 0]}  # today, and yesterday up to this time of day
     did, techniques, tools, answers = {}, Counter(), Counter(), []
+    ai_today, typed_today = [0, 0], 0
     for sid, ip, start, end, got_in, commands, n, logins, client in rows:
         a, b, v = seconds(start), seconds(end), verdicts.get(sid)
         if a is None:
@@ -142,6 +143,10 @@ def collect(store, locate, live, payloads=()):
                         techniques[t] += 1
         if v and v.get("ai_seconds") and v.get("decided_at") and not v.get("reused"):
             answers.append([round((seconds(v["decided_at"]) or a) * 1000), v["ai_seconds"], v.get("ai_severity"), sev, sid, v.get("speed")])
+            if (seconds(v["decided_at"]) or a) >= midnight:
+                ai_today[0] += 1
+                ai_today[1] += v["tokens_out"] if isinstance(v.get("tokens_out"), int) else 0
+        typed_today += (n or 0) if a >= midnight else 0
         if now - a < 3 * 3600:
             minutes.add(int(now - a) // 60)
         if a >= first_bin:
@@ -186,6 +191,8 @@ def collect(store, locate, live, payloads=()):
             "today": same_time["now"], "yesterday": same_time["then"] if rows and (seconds(rows[0][2]) or now) < midnight - 86400 else None,
             "week": week, "days": [d.isoformat() for d in days], "did": sorted(([h, n, SEVERITIES[r] if r >= 0 else None] for h, (n, r) in did.items()), key=lambda x: -x[1])[:8],
             "techniques": techniques.most_common(8), "tools": tools.most_common(8), "n_tools": len(tools),
+            "ai_today": ai_today, "typed_today": typed_today, "events": store.rows("SELECT COUNT(*) FROM events")[0][0],
+            "db_size": store.rows("PRAGMA page_count")[0][0] * store.rows("PRAGMA page_size")[0][0],
             "answers": answers[-48:], "machines": history(store, first_bin), "lies": lies(store, live, payloads),
             "wasted": round(wasted), "longest": round(longest), "sessions": len(rows), "ips": len(ips), "overruled": overruled,
             "since": round((seconds(rows[0][2]) or now) * 1000) if rows else None,

@@ -1,6 +1,7 @@
 """Readings from each machine: processor, memory, temperature, battery and uptime.
-Only numbers are kept from the honeypot and the phone, so neither can send text to the dashboard."""
-import glob, os, shutil, subprocess, threading, time
+Only numbers are kept from the honeypot and the phone, so neither can send text to the dashboard.
+The phone's model number is only used to look its name up in the list below."""
+import glob, os, re, shutil, subprocess, threading, time
 
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10", "-o", "ServerAliveCountMax=3"]
 # Runs on the other machine every 10 seconds. What it can't read is left out
@@ -14,7 +15,11 @@ b=/sys/class/power_supply/battery
 echo "B $(cat $b/capacity 2>/dev/null)"
 echo "T $(cat $b/temp 2>/dev/null)"
 echo "C $(cat $b/status 2>/dev/null)"
+echo "M $(/system/bin/getprop ro.product.model 2>/dev/null)"
+echo "A $(/system/bin/getprop ro.build.version.release 2>/dev/null)"
 echo E; sleep 10; done"""
+
+PHONES = {"SM-G780": "Samsung Galaxy S20 FE", "SM-G781": "Samsung Galaxy S20 FE 5G"}  # by the start of the model number
 
 
 def number(text):
@@ -59,6 +64,10 @@ def parse(lines, last):
             out["temp"] = round(number(rest) / 10, 1) if number(rest) else None
         elif key == "C" and rest:
             out["charging"] = rest in ("Charging", "Full", "Not charging")  # plugged in, whether or not it needs power
+        elif key == "M" and rest[:7] in PHONES:
+            out["name"] = PHONES[rest[:7]]
+        elif key == "A" and re.fullmatch(r"\d{1,2}(\.\d)?(\.\d)?", rest):
+            out["android"] = int(rest.split(".")[0])
     if mem.get("MemTotal:") and mem.get("MemAvailable:"):
         out["mem_total"] = round(mem["MemTotal:"] / 1048576, 1)
         out["mem"] = round((mem["MemTotal:"] - mem["MemAvailable:"]) / 1048576, 1)

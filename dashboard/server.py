@@ -27,7 +27,7 @@ SECURITY = {
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
     "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin"}
 LIVE = "t.model LIKE '%+live'"  # experiments share the triage table, only live verdicts belong here
-READINGS = ("cpu", "mem", "mem_total", "temp", "battery", "disk", "up", "cores")
+READINGS = ("cpu", "mem", "mem_total", "temp", "battery", "disk", "up", "cores", "android")
 SCREEN = {}  # the screen phone reports its own battery, kept only while the server runs
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 LAYERS = ("rules", "signature", "ai", "floor", "detector")
@@ -144,6 +144,12 @@ class Store:
                 "ended": ms(end) if closed or verdict else None, "last": ms(end), "closed": bool(closed),
                 "in": bool(got_in), "logins": logins, "wrong": wrong, "cmds": cmds, "n_cmds": n_commands or 0,
                 "note": note, "verdict": verdict}
+
+    def visitor(self, ip):
+        """What is known about one IP: how often it came, since when, and with which tool."""
+        n, first, got_in, typed = self.rows("""SELECT COUNT(*), MIN(start), SUM(login_ok), SUM(n_commands) FROM sessions WHERE src_ip = ?""", (ip,))[0]
+        client = self.rows("SELECT client FROM sessions WHERE src_ip = ? AND client IS NOT NULL ORDER BY start DESC LIMIT 1", (ip,))
+        return {"ip": ip, "visits": n, "first": ms(first), "got_in": got_in or 0, "typed": typed or 0, "client": cut(client[0][0])[0] if client else None}
 
     def result(self, sid):
         if not self.has_triage:
@@ -420,11 +426,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json(INSIGHT.get(lambda: Store(DB), locate, LIVE, PAYLOADS))
             if url.path == "/api/events" and self.command == "GET":
                 return self.stream(parse_qs(url.query))
-            m = re.fullmatch(r"/api/session/([\w-]{1,64})", url.path, re.A)
+            m = re.fullmatch(r"/api/(session|visitor)/([\w.:-]{1,64})", url.path, re.A)
             if m:
                 store = Store(DB)
                 try:
-                    found = store.session(m.group(1))
+                    found = getattr(store, m.group(1))(m.group(2))
                 finally:
                     store.close()
                 return self.json(found or {}, 200 if found else 404)
