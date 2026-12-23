@@ -1,0 +1,11 @@
+[Unit]
+Description=PromptTrap dashboard on localhost:8080
+
+[Service]
+WorkingDirectory=%h/prompttrap
+ExecStart=/usr/bin/python3 dashboard/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

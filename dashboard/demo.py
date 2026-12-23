@@ -93,6 +93,7 @@ class Demo:
             f.write("203.0.113.250 2000-01-01T00:00:00 2100-01-01T00:00:00\n")
         triage.ask, triage.print = self.answer, lambda *a, **k: None
         self.lock, self.stopped = threading.RLock(), threading.Event()
+        self.thinking, self.heat = 0, 34.0
         self.lines, self.pot, self.ai, self.instant = [], True, True, True
         self.next, self.step, self.guess_at, self.report_at = time.time() + SCRIPT[0][0], 0, 0, 0
         self.actions = {**{k: lambda k=k: self.play(k) for k in SESSIONS}, "flood": lambda: self.play("flood"),
@@ -140,6 +141,8 @@ class Demo:
         for _, _, _, cmds, _, reply in SESSIONS.values():
             if reply and any(f"  {c}\n" in text + "\n" for _, c in cmds[-1:]):
                 until = time.time() + (0 if self.instant else reply[0])
+                triage.stats.update(tokens_in=610 + 14 * len(cmds), tokens_out=round(reply[0] * 7.4), speed=round(random.uniform(8.8, 10.2), 1))
+                self.thinking = until
                 while time.time() < until:
                     if self.stopped.wait(.2) or not self.ai:
                         raise OSError("the AI phone is off")
@@ -206,14 +209,24 @@ class Demo:
                 self.lines = [x for x in self.lines if x[0] > now] if self.pot else []
                 report, pot, ai_on = now >= self.report_at, self.pot, self.ai
                 if report:
-                    self.report_at = now + 30
+                    self.report_at = now + 5
             if due and pot:
                 store.add_lines(conn, [line for _, line in due])
             if report:
-                store.emit(conn, "device_status", data={"device": "honeypot", "online": pot})
-                store.emit(conn, "device_status", data={"device": "ai_phone", "online": ai_on, "model": triage.MODEL})
+                self.machines(conn, now, pot, ai_on)
                 conn.commit()
         conn.close()
+
+    def machines(self, conn, now, pot, ai_on):
+        """Made-up readings: the phone warms up while the model runs."""
+        work, wave = now < self.thinking, lambda a, b: round(random.uniform(a, b), 1)
+        self.heat += (41 - self.heat) * .12 if work else (33.5 - self.heat) * .06
+        say = lambda device, online, **data: store.emit(conn, "device_status", data={**(data if online else {}), "device": device, "online": online})
+        say("honeypot", pot, cpu=round(wave(2, 11)), mem=wave(.7, .8), mem_total=1.8, disk=31, cores=2, up=1641600 + now % 86400)
+        say("laptop", True, name="Demo laptop", cpu=round(wave(9, 34)), mem=wave(5.1, 5.6), mem_total=15.5, temp=wave(47, 56), disk=38, cores=8,
+            battery=100, charging=True, up=518400 + now % 86400)
+        say("ai_phone", ai_on, model=triage.MODEL, battery=86, charging=True, temp=round(self.heat, 1), mem=wave(3.9, 4.1) if work else wave(2.4, 2.6),
+            mem_total=5.5, disk=22, cores=8)
 
     def analyst(self):
         """The loop of triage/watch.py. Repeats aren't remembered, so a replayed attack is analyzed again."""

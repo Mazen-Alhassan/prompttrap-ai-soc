@@ -86,7 +86,12 @@ def ask(text):
     req = urllib.request.Request(f"{OLLAMA}/api/chat", body,
                                  {"Content-Type": "application/json"})
     with urllib.request.urlopen(req, timeout=int(os.environ.get("ASK_TIMEOUT", "1800"))) as r:
-        content = json.loads(r.read())["message"]["content"]
+        answer = json.loads(r.read())
+    content = answer["message"]["content"]
+    stats.clear()
+    if answer.get("eval_count") and answer.get("eval_duration"):
+        stats.update(tokens_in=answer.get("prompt_eval_count"), tokens_out=answer["eval_count"],
+                     speed=round(answer["eval_count"] / answer["eval_duration"] * 1e9, 1))
     try:
         return json.loads(content)
     except json.JSONDecodeError:
@@ -109,7 +114,8 @@ def alert(sid, ip, result, cmds, sessions=1):
 
 
 DERIVED = ("floor", "injection_attempt", "ai_severity", "floor_severity", "decided_by",
-           "decided_at", "ai_seconds", "reused")
+           "decided_at", "ai_seconds", "reused", "tokens_in", "tokens_out", "speed")
+stats = {}  # how much the last model call read and wrote, and how fast
 
 
 def defend(base, client, logins, cmds):
@@ -194,7 +200,8 @@ def live(conn, limit, known=None, emit=None, ready="1", done="t.model = ?", quie
                         fails[sid] += 1
                     continue
                 ai_seconds = round(time.time() - start, 1)
-        result = {**defend(base, client, L, C), "ai_seconds": ai_seconds, "reused": repeat}
+        result = {**defend(base, client, L, C), "ai_seconds": ai_seconds, "reused": repeat,
+                  **(stats if ai_seconds is not None else {})}
         injected = tuple(result.get("injection_attempt", ()))
         if not injected and base["intent"] != "invalid_output":
             known[key] = base

@@ -26,6 +26,8 @@ SECURITY = {
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-store",
     "Cross-Origin-Resource-Policy": "same-origin", "Cross-Origin-Opener-Policy": "same-origin"}
 LIVE = "t.model LIKE '%+live'"  # experiments share the triage table, only live verdicts belong here
+READINGS = ("cpu", "mem", "mem_total", "temp", "battery", "disk", "up", "cores")
+SCREEN = {}  # the screen phone reports its own battery, kept only while the server runs
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 LAYERS = ("rules", "signature", "ai", "floor", "detector")
 QUIET_FOR = timedelta(minutes=10)  # silent this long counts as ended, same as triage/watch.py
@@ -35,6 +37,14 @@ MAX_STREAMS = 16
 
 def locate(ip):
     return DEMO.places.get(ip) if DEMO else geo.locate(ip)
+
+
+def readings(d):
+    """A machine's report: numbers, whether it's charging, and the laptop's name."""
+    out = {k: d[k] for k in READINGS if isinstance(d.get(k), (int, float)) and not isinstance(d[k], bool)}
+    if isinstance(d.get("charging"), bool):
+        out["charging"] = d["charging"]
+    return {**out, "online": bool(d.get("online")), "model": d.get("model"), "name": str(d.get("name") or "")[:40]}
 
 
 def utc(dt):
@@ -159,6 +169,7 @@ class Store:
                 "injection": [str(f) for f in r.get("injection_attempt") or []],
                 "model": None if by_code else model.split("+")[0],
                 "seconds": seconds if isinstance(seconds, (int, float)) else None,
+                **{k: r[k] for k in ("tokens_in", "tokens_out", "speed") if isinstance(r.get(k), (int, float))},
                 "at": ms(r.get("decided_at")), "reused": bool(r.get("reused")),
                 "head": plain.headline(r.get("intent"), r.get("floor"), bool(r.get("injection_attempt")), got_in, ran)}
 
@@ -192,7 +203,7 @@ class Store:
             levels.setdefault(row["sev"] or "none", []).append(row)
         top = sorted(per_ip, key=lambda x: -x[1])[:12]
         places = {ip: locate(ip) for ip in {ip for ip, _ in top} | {r["ip"] for r in alerts.values()}}
-        return {"today": today, "places": {ip: p for ip, p in places.items() if p}, "minutes": {f"{m}:00Z": n for m, n in minutes},
+        return {"today": today, "screen": dict(SCREEN), "places": {ip: p for ip, p in places.items() if p}, "minutes": {f"{m}:00Z": n for m, n in minutes},
                 "attackers": [[ip, n, worst.get(ip)] for ip, n in sorted(per_ip, key=lambda x: -x[1])[:12]],
                 "alerts": [r for rows in levels.values() for r in rows[:LIST_MAX]],
                 "levels": {k: len(v) for k, v in levels.items()},
@@ -244,9 +255,11 @@ class Store:
         found = {}
         if self.has_live:
             for at, data in self.rows("""SELECT at, data FROM live_events WHERE type = 'device_status'
-                                         ORDER BY id DESC LIMIT 40"""):
+                                         ORDER BY id DESC LIMIT 240"""):
                 d = loads(data)
-                found.setdefault(d.get("device"), {"online": bool(d.get("online")), "model": d.get("model"), "at": ms(at)})
+                new = found.setdefault(d.get("device"), {**readings(d), "at": ms(at), "past": []})
+                if len(new["past"]) < 40:
+                    new["past"].insert(0, [d.get("cpu"), d.get("temp")])
         return found
 
     def last_id(self):
@@ -306,7 +319,7 @@ class Store:
             elif kind == "analyzing":
                 e["state"] = d.get("state")
             elif kind == "device_status":
-                e.update(device=d.get("device"), online=bool(d.get("online")), model=d.get("model"))
+                e.update(readings(d), device=d.get("device"))
             elif kind == "verdict" and full:
                 e["session"] = self.session(sid)
             elif kind == "verdict":
@@ -419,7 +432,13 @@ class Handler(BaseHTTPRequestHandler):
     do_HEAD = do_GET
 
     def do_POST(self):
-        """Demo buttons only. The custom header keeps other websites from pressing them."""
+        """The screen phone's battery, and the demo buttons. The custom headers keep other websites from sending either."""
+        if self.path == "/screen" and self.host_ok() and self.headers.get("X-Screen") == "1":
+            self.close_connection = True
+            size = self.headers.get("Content-Length", "")
+            got = loads(self.rfile.read(int(size))) if size.isdigit() and int(size) < 200 else {}
+            SCREEN.update({k: v for k, v in readings(got).items() if k in ("battery", "charging")}, at=round(time.time() * 1000))
+            return self.json({})
         name = urlsplit(self.path).path.removeprefix("/demo/")
         if not DEMO or not self.host_ok() or self.headers.get("X-Demo") != "1" or name not in DEMO.actions:
             return self.send_error(404)

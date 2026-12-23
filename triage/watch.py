@@ -1,8 +1,8 @@
-"""Triage each session as soon as it ends, and report whether the AI phone is up."""
+"""Triage each session as soon as it ends, and report how the laptop and the AI phone are doing."""
 import json, os, sys, threading, time, urllib.request
 from collections import Counter
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "collector"))
-import store, triage
+import machines, store, triage
 
 LIVE = triage.KEY.endswith("+live")
 # Ended, or silent for 10 minutes. Sessions any live model already judged are never redone.
@@ -32,11 +32,12 @@ def emit(conn, kind, sid, data):
 
 
 def report():
-    conn = store.connect()
+    conn, laptop, phone = store.connect(), machines.Local(), machines.Remote(os.environ.get("AI_PHONE", "phone1"))
     while True:
-        store.emit(conn, "device_status", data={"device": "ai_phone", "online": ai_status(), "model": triage.MODEL})
+        store.emit(conn, "device_status", data={**laptop.read(), "device": "laptop", "online": True})
+        store.emit(conn, "device_status", data={**phone.read(), "device": "ai_phone", "online": ai_status(), "model": triage.MODEL})
         conn.commit()
-        time.sleep(30)
+        time.sleep(10)
 
 
 if __name__ == "__main__":

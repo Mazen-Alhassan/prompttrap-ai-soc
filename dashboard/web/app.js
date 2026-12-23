@@ -86,5 +86,12 @@ addEventListener('keydown', e => { if (e.key === 'Escape') closeScene(); });
 const SHIFT = [[0, 0], [2, 1], [3, 3], [1, 4], [-1, 2], [-2, 0], [0, -2]];
 let shift = 0;
 setInterval(() => { const [x, y] = SHIFT[++shift % SHIFT.length]; app.el.style.setProperty('--dx', (app.phone ? x : 0) + 'px'); app.el.style.setProperty('--dy', (app.phone ? y : 0) + 'px'); }, 45e3);
+// On the screen phone, tell the laptop how the battery is doing
+async function report() {
+  if (!app.phone || db.offline) return;
+  const b = navigator.getBattery ? await navigator.getBattery().catch(() => null) : null;
+  fetch('/screen', { method: 'POST', headers: { 'X-Screen': '1' }, body: JSON.stringify(b ? { battery: Math.round(b.level * 100), charging: b.charging } : {}) }).catch(() => {});
+}
+setTimeout(report, 3e3); setInterval(report, 30e3);
 connect().finally(tick);
 setInterval(tick, TICK * 1000);

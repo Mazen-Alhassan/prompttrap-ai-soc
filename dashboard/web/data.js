@@ -41,7 +41,7 @@ function listen(after) {
   const es = source = new EventSource('/api/events?after=' + after), on = (name, f) => es.addEventListener(name, e => { if (es === source) { heard(); f(JSON.parse(e.data)); } });
   on('hello', sync); on('beat', sync);
   on('event', e => { if (e.id > db.lastId) { db.lastId = e.id; apply(e); } });
-  on('summary', s => { db.sum = s; Object.assign(db.places, s.places); db.news++; });
+  on('summary', s => { db.sum = s; Object.assign(db.places, s.places); hearScreen(s); db.news++; });
   on('reload', connect);
   // A short drop reconnects by itself and picks up after the last event it saw
   es.onerror = () => { if (es !== source) return; droppedAt = droppedAt || Date.now(); if (es.readyState === 2) source = null; };
@@ -62,7 +62,7 @@ function load(s) {
   Object.assign(db, { ready: true, offline: false, why: 'laptop', lastId: s.last_id, demo: s.demo, places: { ...s.summary.places }, sum: s.summary, dev: s.devices, feed: [], inside: new Set(),
     open: new Map(s.open.map(x => [x.id, { ...x, readAt: x.read_at }])), views: new Map(), inj: s.injections, focus: null });
   s.injections.forEach(keep); s.open.forEach(x => { if (x.loc) db.places[x.ip] = x.loc; });
-  s.events.forEach(e => toFeed(e));
+  s.events.forEach(e => toFeed(e)); hearScreen(s.summary);
   heard(); db.news++;
 }
 
@@ -81,8 +81,9 @@ function view(id) { // one finished session, fetched when it's first opened. nul
 }
 const blank = e => ({ id: e.sid, ip: e.ip, red: e.red, client: '', started: e.at, ended: null, in: false, logins: [], wrong: 0, cmds: [], n_cmds: 0, note: null, verdict: null, phase: 'open', readAt: null });
 
+const hearScreen = s => { if (s.screen && s.screen.at) db.dev.screen = { ...s.screen, online: true, past: [] }; };
 function apply(e) { // one live event
-  if (e.type === 'device_status') { db.dev[e.device] = { online: e.online, model: e.model, at: e.at }; return; }
+  if (e.type === 'device_status') { const was = db.dev[e.device]; db.dev[e.device] = { ...e, past: [...(was ? was.past : []), [e.cpu ?? null, e.temp ?? null]].slice(-40) }; return; }
   if (e.loc) db.places[e.ip] = e.loc;
   let s = db.open.get(e.sid);
   if (!s && ['session_started', 'login_tried', 'command_typed'].includes(e.type) && !db.views.has(e.sid)) db.open.set(e.sid, s = blank(e));

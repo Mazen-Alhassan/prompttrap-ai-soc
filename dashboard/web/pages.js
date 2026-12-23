@@ -50,21 +50,31 @@ function Replay(s) {
   return el;
 }
 const attackers = () => db.sum ? db.sum.attackers : [];
-/* ---------- System: four parts in a row, and what passes between them ---------- */
+/* ---------- The four machines ---------- */
+const reading = name => { const d = db.dev[name]; return d && device(name) ? d : {}; };
+const deg = t => t == null ? null : t.toFixed(1) + ' °C', pct = n => n == null ? null : Math.round(n) + '%';
+const gigs = d => d.mem == null ? null : d.mem + ' of ' + d.mem_total + ' GB';
+const upFor = s => s == null ? null : s < 7200 ? Math.round(s / 60) + ' min' : s < 172800 ? Math.round(s / 3600) + ' h' : Math.floor(s / 86400) + ' days';
+const charge = d => d.battery == null ? null : pct(d.battery) + (d.charging ? ', charging' : '');
+function lastRun() { // how fast the AI's newest answer was written
+  const v = [...db.views.values()].map(s => s.verdict).filter(v => v && v.speed).sort((a, b) => b.at - a.at)[0];
+  return v || {};
+}
 function parts() {
   const off = db.offline, un = ['Unknown', 'unk'], lost = 'Can’t tell without the laptop.', sum = db.sum, inLine = [...db.open.values()].filter(s => s.phase !== 'open').length;
   const said = (name, down) => off ? { state: un, bad: lost } : { true: { state: ['Online', 'up'] }, false: { state: ['Offline', 'down'], bad: down }, null: { state: un, bad: 'It hasn’t reported yet.' } }[device(name)];
-  const pot = device('honeypot'), aiDev = db.dev.ai_phone, answer = sum && sum.answer;
+  const pot = device('honeypot'), answer = sum && sum.answer, p = reading('honeypot'), l = reading('laptop'), a = reading('ai_phone'), c = reading('screen'), run = lastRun();
+  const rows = list => list.filter(f => f[1] != null && f[1] !== '');
   return [
-    { id: 'pot', name: 'Cloud honeypot', does: 'Pretends to be a weak server and records what attackers type.', ...said('honeypot', 'No events arriving. Attacks right now would go unseen.'),
-      facts: [['Connected now', off || !pot ? 'Unknown' : num([...db.open.values()].filter(s => s.phase === 'open').length)], ['Last event', sum && lastEvent() ? ago(lastEvent()) : 'None yet'], ['Sessions today', sum ? num(sum.today.sessions) : 'Unknown']], out: 'Logs' },
-    { id: 'lap', name: 'Laptop', does: 'Runs the server, the rules and the defenses, and stores every session.', state: !off ? ['Online', 'up'] : db.why === 'database' ? ['Database down', 'down'] : ['Can’t reach it', 'down'],
+    { id: 'pot', name: 'Cloud honeypot', does: 'A fake server in the cloud, made to be attacked.', ...said('honeypot', 'No events arriving. Attacks right now would go unseen.'), d: p,
+      facts: rows([['Inside now', off || !pot ? 'Unknown' : num([...db.open.values()].filter(s => s.phase === 'open').length)], ['Last event', sum && lastEvent() ? ago(lastEvent()) : 'None yet'], ['Processor', pct(p.cpu)], ['Memory', gigs(p)], ['Disk used', pct(p.disk)], ['Running for', upFor(p.up)]]) },
+    { id: 'lap', name: 'Laptop', does: l.name || 'Runs the rules and the defenses, and stores every session.', state: !off ? ['Online', 'up'] : db.why === 'database' ? ['Database down', 'down'] : ['Can’t reach it', 'down'], d: l,
       bad: off && (db.why === 'database' ? 'It answers, but can’t read its database.' : 'Not answering.') + ' Everything on screen is from the last sync.',
-      facts: [['Server', off && db.why !== 'database' ? 'No answer' : 'Running'], ['Database', !off ? 'Healthy' : db.why === 'database' ? 'Can’t be read' : 'No answer'], ['Stored', sum ? num(sum.stored) + ' sessions' : 'Unknown']], out: 'Sessions' },
-    { id: 'ai', name: 'AI phone', does: 'Runs the AI model that reads each session and suggests a verdict.', ...said('ai_phone', 'Not answering. New sessions wait in line until it’s back.'),
-      facts: [['Model', (aiDev && aiDev.model) || NOREC], ['Last answer', answer ? answer.seconds + ' s, ' + ago(answer.at) : NOREC], ['In line', off ? 'Unknown' : num(inLine < 40 ? inLine : Math.max(inLine, sum.waiting))], ['Battery', NOREC], ['Temperature', NOREC]], out: 'Verdicts' },
-    { id: 'scr', name: 'Screen phone', does: 'Always on. Shows this dashboard and does nothing else.', state: app.phone ? ['Online', 'up'] : un, bad: !app.phone && 'It doesn’t report to the laptop yet.',
-      facts: [['Showing', !app.phone ? 'Unknown' : off ? 'Last sync' : 'Live'], ['Battery', NOREC]] }];
+      facts: rows([['Sessions stored', sum ? num(sum.stored) : 'Unknown'], ['Processor', pct(l.cpu) && pct(l.cpu) + ' of ' + l.cores + ' cores'], ['Memory', gigs(l)], ['Temperature', deg(l.temp)], ['Battery', charge(l)], ['Disk used', pct(l.disk)], ['Running for', upFor(l.up)]]) },
+    { id: 'ai', name: 'AI phone', does: 'Reads every session with a model running on the phone itself.', ...said('ai_phone', 'Not answering. New sessions wait in line until it’s back.'), d: a,
+      facts: rows([['Model', a.model], ['Last answer', answer ? answer.seconds + ' s, ' + ago(answer.at) : null], ['Speed', run.speed && run.speed + ' tokens a second'], ['Waiting in line', off ? 'Unknown' : num(inLine < 40 ? inLine : Math.max(inLine, sum.waiting))], ['Battery', charge(a)], ['Temperature', deg(a.temp)], ['Memory', gigs(a)]]) },
+    { id: 'scr', name: 'Screen phone', does: 'Always on. Shows you this.', state: app.phone || device('screen') ? ['Online', 'up'] : un, bad: !app.phone && !device('screen') && 'Open this page on the phone and it reports here.', d: c,
+      facts: rows([['Showing', app.phone || device('screen') ? off ? 'The last sync' : 'Live' : null], ['Battery', charge(c)]]) }];
 }
 function health() { // the one summary used by the menu, the phone header and the System page
   const all = parts().filter(p => p.id !== 'scr' || app.phone), bad = all.filter(p => p.state[1] === 'down'), un = all.filter(p => p.state[1] === 'unk'), name = p => p.name.replace(/^Cloud h/, 'h');

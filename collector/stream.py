@@ -1,12 +1,12 @@
 """Follow the honeypot log over SSH so events arrive within seconds. The laptop always connects out."""
 import os, queue, subprocess, threading, time
-import store
+import machines, store
 
 HOST = os.environ.get("HONEYPOT", "prompttrap")
 LOG = "/home/cowrie/cowrie/var/log/cowrie/cowrie.json"
 SSH = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10",
        "-o", "ServerAliveCountMax=3", HOST, f"echo READY; exec sudo tail -n 500 -F {LOG}"]
-STATUS_EVERY = 30
+STATUS_EVERY = 10
 
 
 def read(pipe, q):
@@ -42,7 +42,7 @@ def follow(conn):
             if ended:
                 return
             if online and time.time() - last >= STATUS_EVERY:
-                store.emit(conn, "device_status", data={"device": "honeypot", "online": True})
+                store.emit(conn, "device_status", data={**health.read(), "device": "honeypot", "online": True})
                 conn.commit()
                 last = time.time()
     finally:
@@ -51,7 +51,7 @@ def follow(conn):
 
 
 if __name__ == "__main__":
-    conn = store.connect()
+    conn, health = store.connect(), machines.Remote(HOST)
     while True:
         follow(conn)
         store.emit(conn, "device_status", data={"device": "honeypot", "online": False})

@@ -146,8 +146,9 @@ function caseFile(s, moving) {
       inj ? h('blockquote', { class: size(shown) }, moving ? words(shown) : shown) : h('h1', null, v ? v.head : last ? last[2] : 'Logged in'),
       !inj && h('ol', { class: 'c-cmds' }, s.cmds.slice(-5).map(c => h('li', null, h('code', null, cutText(c[1], 86))))), mask(s.ip), h('div', { class: 'c-id' }, barcode(s.id), h('span', null, s.id))),
     h('section', { class: 'c-ai' }, wait ? [h('header', null, h('b', null, status().k === 'stuck' ? 'The AI phone is off' : status().k === 'queued' ? 'Next in line' : 'The AI is reading it'), h('span', null, (db.dev.ai_phone || {}).model || '')),
-        onTick(h('strong', { class: 'cnt' }), el => { const x = status(); setText(el, x.k === 'analyzing' ? x.word() : x.k === 'stuck' ? 'Wait' : 'Next'); }), onTick(h('i', { class: 'eat' }), el => { const x = status(); el.style.setProperty('--p', x.p ? x.p() : 0); })]
-      : [h('header', null, h('b', null, !v.asked_ai ? 'The AI wasn’t needed' : fooled ? inj ? 'The AI believed it' : 'The AI scored it too low' : 'The AI said'), h('span', null, v.model || '')), h('strong', null, v.asked_ai ? cap(v.ai_severity) : 'Skipped'), v.ai_summary && h('q', null, cutText(v.ai_summary, 130))]),
+        onTick(h('strong', { class: 'cnt' }), el => { const x = status(); setText(el, x.k === 'analyzing' ? x.word() : x.k === 'stuck' ? 'Wait' : 'Next'); }), live(h('p', { class: 'vit' }), () => { const d = reading('ai_phone'); return [d.temp, d.battery, d.mem]; }, () => { const d = reading('ai_phone'); return [deg(d.temp) && h('span', null, 'Phone at ' + deg(d.temp)), pct(d.battery) && h('span', null, 'Battery ' + pct(d.battery)), d.mem != null && h('span', null, 'Memory ' + d.mem + ' GB')]; }),
+        onTick(h('i', { class: 'eat' }), el => { const x = status(); el.style.setProperty('--p', x.p ? x.p() : 0); })]
+      : [h('header', null, h('b', null, !v.asked_ai ? 'The AI wasn’t needed' : fooled ? inj ? 'The AI believed it' : 'The AI scored it too low' : 'The AI said'), h('span', null, v.model || '')), h('strong', null, v.asked_ai ? cap(v.ai_severity) : 'Skipped'), v.ai_summary && h('q', null, cutText(v.ai_summary, 130)), v.speed && h('p', { class: 'vit' }, h('span', null, 'Read ' + num(v.tokens_in || 0) + ' tokens'), h('span', null, 'Wrote ' + num(v.tokens_out)), h('span', null, v.speed + ' a second'))]),
     h('section', { class: 'c-def l-' + (v ? v.layer : 'none') }, wait ? [h('header', null, h('b', null, 'The defense is waiting'))] : [h('header', null, h('b', null, d[0]), h('span', null, v.layer ? cap(LAYER[v.layer]) : '')), h('div', null, h('strong', { class: 'sev' }, v.severity ? cap(v.severity) : 'None'), h('p', null, d[1]))]));
 }
 
@@ -225,13 +226,30 @@ function attackersPoster() {
   return h('div', { class: 'who' }, reg(), h('div', { class: 'w-list' }, h('h1', null, 'Today’s visitors'), live(h('ol'), attackers, () => attackers().slice(0, 8).map(([ip, n, sev]) => h('li', { class: rank(sev) > 2 ? 'hot' : '' }, h('button', { onclick: () => { globe.pick = globe.pick === ip ? null : ip; globe.hold = 0; } }, mask(ip), h('b', null, ip), h('span', null, cityOf(ip) || 'Location unknown'), h('strong', null, num(n)))))),
     h('p', null, 'The number is how many times they connected today. The map shows where the IP is, not who is behind it.')), globeEl());
 }
+const PHONE = 'M8 0h44l8 8v104l-8 8H8l-8-8V8z';
+const drawing = { // each machine, drawn from its own readings
+  pot: d => h('svg', { viewBox: '0 0 120 120' }, [0, 1, 2].map(i => h('path', { class: 'fo', d: `M0 ${i * 42}h120v34H0z` })), [0, 1, 2].map(i => h('g', {}, Array.from({ length: 14 }, (_, k) => h('rect', { class: k / 14 < [d.cpu / 100, d.mem / d.mem_total, d.disk / 100][i] ? 'fa' : 'fd', x: 10 + k * 6, y: 10 + i * 42, width: 4, height: 14 })), h('rect', { class: 'fa', x: 102, y: 13 + i * 42, width: 8, height: 8 })))),
+  lap: d => h('svg', { viewBox: '0 0 160 120' }, h('path', { class: 'fo', d: 'M14 0h132v90H14zM0 98h160l-10 22H10z' }), (d.past || []).slice(-22).map(([c], i, a) => c != null && h('rect', { class: i === a.length - 1 ? 'fh' : 'fa', x: 22 + (22 - a.length + i) * 5.3, y: 82 - Math.max(2, c * .74), width: 4, height: Math.max(2, c * .74) }))),
+  ai: d => h('svg', { viewBox: '0 0 60 120' }, h('path', { class: 'fo', d: PHONE }), h('path', { class: 'fd', d: 'M6 12h48v96H6z' }), d.battery != null && h('rect', { class: 'fa', x: 6, y: 108 - .96 * d.battery, width: 48, height: .96 * d.battery }), h('path', { class: 'fo', d: 'M30 44l6 14 14 6-14 6-6 14-6-14-14-6 14-6z' })),
+  scr: d => h('svg', { viewBox: '0 0 60 120' }, h('path', { class: 'fo', d: PHONE }), h('path', { class: 'f1', d: 'M6 12h48v50H6z' }), h('path', { class: 'f2', d: 'M6 62h20v46H6z' }), h('path', { class: 'f3', d: 'M26 62h28v46H26z' })) };
+const headline = { pot: d => pct(d.cpu) && [pct(d.cpu), 'processor'], lap: d => pct(d.cpu) && [pct(d.cpu), 'processor'], ai: d => d.temp != null ? [Math.round(d.temp) + '°', 'battery temperature'] : null, scr: d => pct(d.battery) && [pct(d.battery), 'battery'] };
 function systemPoster() {
   paint('ink');
   return h('ol', { class: 'sys' }, parts().map((_, i) => onTick(h('li'), el => {
     const p = parts()[i], k = JSON.stringify(p); if (el.k === k) return; el.k = k; el.className = 'p-' + p.id + ' is-' + p.state[1];
-    fill(el, h('span', null, i + 1), h('h1', null, { pot: 'Honeypot', lap: 'Laptop', ai: 'AI phone', scr: 'Screen' }[p.id]), h('strong', null, p.state[0]), h('p', null, p.bad || p.does), h('dl', null, p.facts.filter(f => f[1] !== NOREC).map(([a, b]) => h('div', null, h('dt', null, a), h('dd', null, b)))));
+    const top = headline[p.id](p.d);
+    fill(el, h('header', null, h('h1', null, { pot: 'Honeypot', lap: 'Laptop', ai: 'AI phone', scr: 'Screen' }[p.id]), h('strong', null, p.state[0])), h('p', null, p.bad || p.does),
+      h('div', { class: 'draw' }, drawing[p.id](p.d), top && h('div', null, h('strong', null, top[0]), h('span', null, top[1]))), h('dl', null, p.facts.map(([a, b]) => h('div', null, h('dt', null, a), h('dd', null, b)))));
   })));
 }
+/* The machines, always in view under the main picture */
+const meter = v => h('i', { class: 'meter', vars: { '--v': Math.max(0, Math.min(1, v || 0)) } });
+const rack = () => live(h('ol', { class: 'rack', 'aria-label': 'The machines' }), () => parts().map(p => [p.state, p.d.cpu, p.d.temp, p.d.battery, p.d.mem, lastRun().speed]), () => parts().map(p => {
+  const d = p.d, cell = (name, value, v) => value != null && h('span', null, name, v != null && meter(v), h('b', null, value));
+  return h('li', { class: 'is-' + p.state[1] }, h('button', { onclick: () => go('system') }, h('strong', null, { pot: 'Honeypot', lap: 'Laptop', ai: 'AI phone', scr: 'Screen' }[p.id]),
+    p.state[1] !== 'up' ? h('span', null, p.state[0]) : p.id === 'pot' ? [cell('CPU', pct(d.cpu), d.cpu / 100), cell('Up', upFor(d.up))] : p.id === 'lap' ? [cell('CPU', pct(d.cpu), d.cpu / 100), cell('RAM', d.mem && d.mem + ' GB', d.mem / d.mem_total), cell('', deg(d.temp))]
+      : p.id === 'ai' ? [cell('Battery', pct(d.battery), d.battery / 100), cell('', deg(d.temp)), lastRun().speed && cell('', lastRun().speed + ' tok/s')] : [cell('Battery', pct(d.battery), d.battery / 100), d.battery == null && h('span', null, 'Online')]));
+}));
 
 /* ---------- Frame ---------- */
 const PAGES = [['now', 'Live'], ['injection', 'Injections'], ['alerts', 'Alerts'], ['replay', 'Replay'], ['attackers', 'Attackers'], ['system', 'System']];
@@ -243,7 +261,7 @@ function frame() {
   const nav = h('nav', { 'aria-label': 'Pages' }, PAGES.map(([v, n]) => h('button', { 'aria-current': app.view === v ? 'page' : null, onclick: () => go(v) }, n)));
   const main = h('main', { class: 'v-' + app.view });
   app.el.replaceChildren(h('i', { class: 'rail', 'aria-hidden': 'true' }), h('header', { class: 'top' }, emblem(), h('b', { class: 'name' }, 'PromptTrap'), nav,
-    live(h('button', { class: 'health', onclick: () => go('system') }), health, () => [h('i', { class: health().ok ? '' : 'bad' }), health().short]), db.demo && h('button', { class: 'sample', onclick: () => app.demo() }, 'Sample data'), onTick(h('time'), el => setText(el, clock(now())))), main, tape());
+    live(h('button', { class: 'health', onclick: () => go('system') }), health, () => [h('i', { class: health().ok ? '' : 'bad' }), health().short]), db.demo && h('button', { class: 'sample', onclick: () => app.demo() }, 'Sample data'), onTick(h('time'), el => setText(el, clock(now())))), main, app.view === 'system' ? '' : rack(), tape());
   main.append(VIEWS[db.ready ? app.view : 'now'](app.arg));
   if (idle.el) app.el.append(idle.el);
 }
