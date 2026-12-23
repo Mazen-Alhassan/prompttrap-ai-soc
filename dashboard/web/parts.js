@@ -120,28 +120,26 @@ function allCases() {
   caseKey = key; return caseList = [...all.values()].sort((a, b) => b.at - a.at);
 }
 
-/* ---------- Replays: while nobody is here, the newest break-ins play again, labeled as replays ---------- */
-const rerun = { i: -1, s: null, act: null, from: 0 };
+/* ---------- Playback: an old break-in plays again only when someone asks for it ---------- */
+const rerun = { id: null, s: null, act: null, from: 0 };
 const events = s => [...s.logins.map(([t, u, p, ok]) => ({ t, k: ok ? 'ok' : 'fail', raw: u + ' / ' + p })), ...s.cmds.map(([t, c, plain, more]) => ({ t, k: 'cmd', raw: c, plain, more }))].sort((a, b) => a.t - b.t);
-const worthy = () => { // the last day's break-ins first, then the newest serious ones, then anything else that typed
-  const all = allCases().filter(c => c.cmds), day = c => now() - c.at < 864e5, order = c => day(c) ? 2 : rank(c.sev) > 2 ? 1 : 0;
-  return all.map(c => [c, order(c)]).sort((a, b) => b[1] - a[1] || b[0].at - a[0].at).slice(0, 5).map(x => x[0]);
-};
-function nextRerun() { rerun.i++; rerun.s = rerun.act = null; }
-function replay() {
-  const list = worthy(); if (!list.length) return null;
+const visits = () => allCases().filter(c => !c.red); // newest first
+const breakins = () => visits().filter(c => c.cmds || !/^(Connected without|Guessed passwords)/.test(c.head));
+const stopBack = () => { rerun.id = rerun.s = rerun.act = null; };
+const playBack = id => { stopBack(); rerun.id = id; go('live'); };
+function replay() { // the old session as it looked at this point of the playback, or null when nothing is playing
+  if (!rerun.id) return null;
   const T = performance.now() / 1000;
-  if (rerun.i < 0) rerun.i = 0;
-  if (!rerun.s) { // load the next one, keep the last picture up until it's here
-    const s = view(list[rerun.i % list.length].id); if (!s) return rerun.act;
-    if (s.missing || !s.verdict) { rerun.i++; return rerun.act; }
+  if (!rerun.s) {
+    const s = view(rerun.id); if (!s) return null;
+    if (s.missing || !s.verdict) { stopBack(); return null; }
     let at = 1.2, was = null; const ev = events(s), fast = Math.max(1, ev.length / 22); // long ones play faster
     rerun.beats = ev.map(e => { at += was == null ? 0 : Math.max(.7, Math.min(2.6, e.t - was)) / fast; was = e.t; return at; });
     Object.assign(rerun, { s, from: T, end: at + 1.6, k: '' });
   }
   const s = rerun.s, t = T - rerun.from, n = rerun.beats.filter(b => b <= t).length, read = s.verdict.asked_ai ? 5 : 0;
   const phase = t < rerun.end ? 'open' : t < rerun.end + read ? 'analyzing' : 'done';
-  if (t > rerun.end + read + 15) { nextRerun(); return replay() || s; }
+  if (t > rerun.end + read + 30) { stopBack(); return null; }
   const k = n + phase; if (k === rerun.k) return rerun.act;
   rerun.k = k;
   const ev = events(s).slice(0, n), logins = s.logins.slice(0, ev.filter(e => e.k !== 'cmd').length), cmds = s.cmds.slice(0, ev.filter(e => e.k === 'cmd').length);
@@ -150,9 +148,7 @@ function replay() {
 
 /* ---------- Heat: how busy the honeypot is right now, from 0 to 1 ---------- */
 let kick = 0;
-let lapse = null; // set while the day is being played back
 function heat() {
-  if (lapse != null) return lapse;
   if (!db.ready || db.offline || device('honeypot') === false) return .06;
   const s = db.focus, inside = [...db.open.values()].filter(x => x.in && x.phase === 'open').length;
   const recent = Object.values(db.sum ? db.sum.minutes : {}).slice(-5).reduce((a, b) => a + b, 0) / 5;

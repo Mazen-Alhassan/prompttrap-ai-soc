@@ -24,10 +24,12 @@ function Nav() {
 
 /* ================= Live ================= */
 let guest = null; // the session on the big panel
-function star() { // whoever is here now, else the last one worth showing
-  if (db.focus) return guest = db.focus;
-  return db.offline ? guest : guest = replay() || guest;
+function star() { // whoever is here now, or an old break-in someone asked to see again. Null when it's quiet
+  if (db.focus) { stopBack(); return guest = db.focus; }
+  if (db.offline) return guest;
+  guest = null; return replay();
 }
+const lastSeen = () => visits()[0]; // the newest visitor, for when nobody is here
 const byHour = k => Array.from({ length: 24 }, (_, i) => ins.bins.slice(i * 4, i * 4 + 4).reduce((a, b) => a + b[k], 0));
 function Kpis() {
   const cell = (name, value, note, chart, to) => live(h('button', { type: 'button', class: 'kpi', onclick: () => go(to) }), () => ins && [value(), note(), ins.at, db.offline], () => ins && [h('span', null, name), $('', h('strong', null, value()), chart()), h('small', null, note())]);
@@ -43,11 +45,18 @@ function Kpis() {
 const hero = { el: null, ip: null, turn: [0, 0], want: [0, 0], fast: null };
 function Portrait() { // the attacker, drawn out of the fire
   const box = $('hero-face');
-  onTick(box, () => { const s = star(), key = s && s.ip + crews.has(s.ip); if (!s || box.ip === key) return; box.ip = key; hero.turn = [0, 0]; const el = Face(s.ip, 612, 720, { mode: 1 }), old = box.lastChild; box.append(el); if (old) setTimeout(() => old.remove(), 900); hero.el = el; hero.ip = s.ip; });
+  onTick(box, () => { const s = star() || lastSeen(), key = s && s.ip + crews.has(s.ip); if (!s || box.ip === key) return; box.ip = key; hero.turn = [0, 0]; const el = Face(s.ip, 612, 720, { mode: 1 }), old = box.lastChild; box.append(el); if (old) setTimeout(() => old.remove(), 900); hero.el = el; hero.ip = s.ip; });
   const gone = s => s.replay ? 'Replay from ' + ago(rerun.s ? rerun.s.started : s.started) : s.ended ? 'Left ' + ago(s.ended) : (s.in ? 'Inside for ' : 'At the door for ') + mmss((now() - s.started) / 1000);
   return h('section', { class: 'panel scene' }, Fire('hero-fire', 'panel', { heat, seed: 2.1, pulse: () => kick }), box,
-    live($('chip one'), () => { const s = star(); return [s && gone(s), db.offline]; }, () => { const s = star(); return db.offline ? 'Last sync ' + ago(db.lastSync) : s ? gone(s) : 'Nobody yet'; }),
-    live($('glass who'), () => { const s = star(); return s && [s.id, s.ip, s.replay, placeOf(s.ip), crews.has(s.ip), s.verdict && s.verdict.severity, s.red]; }, () => { const s = star(); if (!s) return h('p', null, 'The door is open. Nobody has walked in yet.'); const v = s.verdict; return [$('', h('strong', null, bare(s.ip)), h('p', null, [s.red ? 'My own red team test' : placeOf(s.ip), crews.has(s.ip) && crews.get(s.ip).name + ' crew'].filter(Boolean).join(', ') || 'Unknown place')), v ? Sev(v.severity) : null, s.replay && btn('ghost', 'Next', () => { nextRerun(); refresh(); }, { 'data-tip': 'Play another one' })]; }));
+    live($('chip one'), () => { const s = star(), l = lastSeen(); return [s ? gone(s) : l && ago(l.at), db.offline]; }, () => { const s = star(), l = lastSeen(); return db.offline ? 'Last sync ' + ago(db.lastSync) : s ? gone(s) : l ? 'Last visitor, ' + ago(l.at) : 'Nobody yet'; }),
+    live($('glass who'), () => { const s = star(), l = lastSeen(); return !s ? l && ['last', l.id, placeOf(l.ip)] : [s.id, s.ip, s.replay, placeOf(s.ip), crews.has(s.ip), s.verdict && s.verdict.severity, s.red]; }, () => { const s = star(); if (!s) { const l = lastSeen(); return l ? $('', h('strong', null, bare(l.ip)), h('p', null, [placeOf(l.ip), l.head].filter(Boolean).join('. '))) : h('p', null, 'The door is open. Nobody has walked in yet.'); } const v = s.verdict; return [$('', h('strong', null, bare(s.ip)), h('p', null, [s.red ? 'My own red team test' : placeOf(s.ip), crews.has(s.ip) && crews.get(s.ip).name + ' crew'].filter(Boolean).join(', ') || 'Unknown place')), v ? Sev(v.severity) : null, s.replay && btn('ghost', 'Stop', () => { stopBack(); refresh(); }, { 'data-tip': 'Back to live' })]; }));
+}
+function Quiet() { // nobody is here: how busy it's been, and who got in last
+  const week = live($('days'), () => ins && [ins.days, ins.week.map(d => d.reduce((a, b) => a + b, 0)), ins.week_in], () => ins && [$('', h('span', null, ''), h('b', null, 'Visits'), h('b', null, 'Got in')),
+    ...ins.days.map((d, i) => $(i === 6 ? 'on' : '', h('span', null, i === 6 ? 'Today' : new Date(d + 'T12:00').toLocaleDateString('en-US', { weekday: 'short' })), h('strong', null, num(ins.week[i].reduce((a, b) => a + b, 0))), h('strong', null, num(ins.week_in[i]))))]);
+  const list = live(h('ol', { class: 'gotin' }), () => ins && breakins().slice(0, 12).map(c => [c.id, c.n, placeOf(c.ip)]), () => ins && (breakins().length ? breakins().slice(0, 12).map(c => h('li', null, h('button', { type: 'button', class: 'what', onclick: () => openAttack(c.id) }, h('b', null, c.head), h('span', null, bare(c.ip), land(c.ip) && ', ' + land(c.ip), onTick(h('span', { class: 'ago' }), x => setText(x, ', ' + ago(c.at))))), Sev(c.sev), c.cmds ? btn('again', 'Play it', () => playBack(c.id), { 'data-tip': 'Watch it happen again' }) : h('i')))
+    : h('li', { class: 'empty' }, 'Nobody has got in yet.')));
+  return $('quiet', week, h('h3', null, 'The last ones to get in'), list);
 }
 function Session() { // what they type, what it means, and what the AI and the code made of it
   const step = (k, name, what) => $('step ' + k, h('b', null, h('i', { class: 'orb' }), name), h('p', null, what));
@@ -76,12 +85,13 @@ function Session() { // what they type, what it means, and what the AI and the c
     const v = visitor(s.ip), tool = s.client || v && v.client, r = rhythm(s);
     return [['Tool', tool ? toolOf(tool) : 'Not known yet', tool === 'Telnet' ? 'Came in by port 23' : tool ? visible(tool.replace(/^SSH-2\.0-/, '').slice(0, 40)) : ''], ['Been here', v ? v.visits < 2 ? 'First time' : nth(v.visits) + ' visit' : '', v && v.visits > 1 ? 'First came ' + ago(v.first) : 'New to us'], ['Typing', r ? r[0] : 'Too little to tell', r ? r[1] : '']].map(([k, a, b]) => $('', h('span', null, k), h('b', null, a), h('small', null, b)));
   });
-  const mode = live($('mode'), () => { const s = star(); return s && [s.replay, phaseOf(s), s.replay ? ago(rerun.s ? rerun.s.started : s.started) : s.ended && ago(s.ended), s.red, db.offline]; }, () => {
-    const s = star(); if (!s) return null;
-    const [k, tag, text] = db.offline ? ['old', 'Offline', 'The last thing we know'] : s.replay ? ['old', 'Replay', 'A real attack from ' + ago(rerun.s ? rerun.s.started : s.started) + '. A new visitor takes over this screen'] : phaseOf(s) === 'open' ? ['now', 'Live', s.in ? 'Someone is inside right now' : 'Someone is at the door right now'] : ['now', 'Live', phaseOf(s) === 'done' ? 'They just left, and the verdict is in' : 'They just left, waiting for the verdict'];
+  const mode = live($('mode'), () => { const s = star(); return !s ? db.offline : [s.replay, phaseOf(s), s.replay ? ago(rerun.s ? rerun.s.started : s.started) : s.ended && ago(s.ended), s.red, db.offline]; }, () => {
+    const s = star(); if (!s) return [h('b', { class: 'old' }, db.offline ? 'Offline' : 'Quiet'), h('span', null, db.offline ? 'Can’t reach the laptop' : 'Nobody is here right now. Watching live')];
+    const [k, tag, text] = db.offline ? ['old', 'Offline', 'The last thing we know'] : s.replay ? ['old', 'Replay', 'A real attack from ' + ago(rerun.s ? rerun.s.started : s.started) + '. A new visitor takes over'] : phaseOf(s) === 'open' ? ['now', 'Live', s.in ? 'Someone is inside right now' : 'Someone is at the door right now'] : ['now', 'Live', phaseOf(s) === 'done' ? 'They just left, and the verdict is in' : 'They just left, waiting for the verdict'];
     return [h('b', { class: k }, tag), h('span', null, (s.red && !s.replay ? 'My own red team test. ' : '') + text)];
   });
-  return Panel('session', null, null, mode, steps, list, profile, verdict);
+  const panel = Panel('session', null, null, mode, Quiet(), steps, list, profile, verdict);
+  return onTick(panel, () => panel.classList.toggle('idle', !star()));
 }
 function Feed(cls = '') {
   const NAME = r => ({ connect: r.telnet ? 'Knocked on Telnet' : 'Knocked', fail: r.n === 1 ? 'Guessed a password' : 'Guessed ' + num(r.n) + ' passwords', ok: 'Got in', cmd: 'Typed a command', end: 'Left', verdict: r.inj ? 'Lied to the AI' : 'Rated ' + (r.sev || 'nothing') })[r.kind];
@@ -99,21 +109,7 @@ function Day() { // the last 24 hours as heat
     fill(tip, h('b', null, clock(t, false) + ' to ' + clock(t + ins.bin, false)), h('span', null, plural(n, 'visit') + (high ? ', ' + num(high) + ' serious' : '')), head && h('span', { class: 'worst' }, head), sid && h('small', null, 'Click to open the worst one'));
     range.setAttribute('aria-valuetext', tip.textContent);
   };
-  let run = null;
-  const stop = () => { clearInterval(run); run = null; lapse = null; setText(play, 'Play the day in 20 seconds'); box.classList.remove('on', 'playing'); };
-  const play = btn('mid', 'Play the day in 20 seconds', () => {
-    if (run) return stop();
-    if (!ins) return;
-    let i = 0; const top = most(), day = values(); setText(play, 'Stop'); box.classList.add('playing');
-    run = setInterval(() => {
-      if (i > 95) return stop();
-      show(i); lapse = day[i]; const [n, high] = ins.bins[i];
-      if (sound.on) { const k = Math.ceil(4 * n / top); for (let j = 0; j < k; j++) knock(j * .05, .25 + .3 * n / top); if (high) thump(.02, 392, .9, .1, 'triangle', 390); }
-      if (high) kick = Math.min(1, kick + .5);
-      i++;
-    }, 208);
-  });
-  const box = h('div', { class: 'day' }, Fire('day-fire', 'day', { day: values, zoom: 1.25, seed: .7 }), line, tip, range, h('span', { class: 'from' }, '24 hours ago'), play, h('span', { class: 'to' }, 'Now'));
+  const box = h('div', { class: 'day' }, Fire('day-fire', 'day', { day: values, zoom: 1.25, seed: .7 }), line, tip, range, h('span', { class: 'from' }, '24 hours ago'), h('span', { class: 'to' }, 'Now'));
   range.addEventListener('pointermove', e => { const r = range.getBoundingClientRect(); show(Math.floor((e.clientX - r.left) / r.width * 96)); });
   range.addEventListener('input', () => show(+range.value)); range.addEventListener('focus', () => show(+range.value));
   range.addEventListener('pointerleave', () => box.classList.remove('on')); range.addEventListener('blur', () => box.classList.remove('on'));

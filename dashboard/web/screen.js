@@ -1,6 +1,6 @@
 'use strict';
 /* The screen phone: one big view with no buttons, made to be read from across a desk.
-   It shows whoever is here now, else it plays back the last serious attacks. */
+   It shows whoever is here now. When nobody is, it says so, and who was here last. */
 let awake = null;
 async function stayOn() { // keep the phone from going to sleep
   if (tab.now !== 'screen' || document.hidden || awake && !awake.released || !navigator.wakeLock) return;
@@ -9,26 +9,25 @@ async function stayOn() { // keep the phone from going to sleep
 const sideways = matchMedia('(orientation: landscape)');
 const isFull = () => !!document.fullscreenElement;
 function Screen() {
-  const since = () => { const t = lastEvent(), s = t && Math.max(0, now() - t) / 1000; return t ? s < 60 ? 'Seconds' : s < 3600 ? Math.floor(s / 60) + ' min' : s < 172800 ? Math.floor(s / 3600) + ' h' : Math.floor(s / 86400) + ' days' : ''; };
   const face = $('hero-face');
-  onTick(face, () => { if (sideways.matches) { if (face.key) { face.key = null; fill(face); } return; } const s = star(), key = s && s.ip + crews.has(s.ip); if (!s || tab.now !== 'screen' || face.key === key) return; face.key = key; const el = Face(s.ip, 640, 900, { mode: 1 }), old = face.lastChild; face.append(el); if (old) setTimeout(() => old.remove(), 1200); });
-  const when = s => ago(rerun.s ? rerun.s.started : s.started);
-  const tag = live($('s-tag'), () => { const s = star(); return [db.offline, s && [s.replay, phaseOf(s), s.in, !!s.ended, s.red, s.replay ? when(s) : 0]]; }, () => {
+  onTick(face, () => { if (sideways.matches) { if (face.key) { face.key = null; fill(face); } return; } const s = star() || lastSeen(), key = s && s.ip + crews.has(s.ip); if (!s || tab.now !== 'screen' || face.key === key) return; face.key = key; const el = Face(s.ip, 640, 900, { mode: 1 }), old = face.lastChild; face.append(el); if (old) setTimeout(() => old.remove(), 1200); });
+  const tag = live($('s-tag'), () => { const s = star(); return [db.offline, s && [phaseOf(s), s.in, !!s.ended, s.red]]; }, () => {
     const s = star();
     if (db.offline) return h('b', { class: 'old' }, 'Laptop offline');
-    if (!s) return h('b', { class: 'old' }, 'Waiting');
-    return s.replay ? [h('b', { class: 'old' }, 'Replay'), h('span', null, 'Quiet now, from ' + when(s))] : [h('b', { class: 'now' }, 'Live'), h('span', null, s.red ? 'My own red team test' : s.ended ? 'They just left' : s.in ? 'Someone is inside' : 'Someone is at the door')];
+    if (!s) return [h('b', { class: 'old' }, 'Quiet'), h('span', null, 'Watching live')];
+    return [h('b', { class: 'now' }, 'Live'), h('span', null, s.red ? 'My own red team test' : s.ended ? 'They just left' : s.in ? 'Someone is inside' : 'Someone is at the door')];
   });
   const who = live($('s-who'), () => { const s = star(); return s && [s.ip, s.red, placeOf(s.ip), crews.has(s.ip)]; }, () => { const s = star();
-    return s ? [h('strong', null, bare(s.ip)), h('p', null, [s.red ? 'My own test' : placeOf(s.ip), crews.has(s.ip) && crews.get(s.ip).name + ' crew'].filter(Boolean).join(', ') || 'Unknown place')] : [h('strong', null, 'The door is open'), h('p', null, 'Nobody has walked in yet')]; });
-  const act = live($('s-act'), () => { const s = star(); return s && [s.id, s.logins.length, s.cmds.length, phaseOf(s)]; }, () => {
-    const s = star(), p = s && phaseOf(s), v = s && s.verdict; if (!s) return null;
+    return s ? [h('strong', null, bare(s.ip)), h('p', null, [s.red ? 'My own test' : placeOf(s.ip), crews.has(s.ip) && crews.get(s.ip).name + ' crew'].filter(Boolean).join(', ') || 'Unknown place')] : [h('strong', null, 'Nobody is here'), h('p', null, 'Waiting for the next one')]; });
+  const act = live($('s-act'), () => { const s = star(), l = lastSeen(), b = breakins()[0]; return s ? [s.id, s.logins.length, s.cmds.length, phaseOf(s)] : [l && [l.id, ago(l.at), placeOf(l.ip)], b && [b.id, ago(b.at), placeOf(b.ip)]]; }, () => {
+    const s = star(), p = s && phaseOf(s), v = s && s.verdict;
+    if (!s) return $('s-past', [['Last visitor', lastSeen()], ['Last to get in', breakins()[0]]].filter(x => x[1]).map(([t, c]) => $('', h('span', null, t), h('strong', null, ago(c.at)), h('p', null, [land(c.ip), c.head].filter(Boolean).join('. ')))));
     if (v) {
       const lie = v.injection.length > 0 || isInj(s), up = believed(v);
       return $('s-final' + (rank(v.severity) > 2 || lie ? ' hot' : ''), h('span', null, lie ? 'It lied to the AI' : 'The verdict'), h('strong', null, cap(v.severity)), h('p', null, h('b', null, v.head + '. '), up ? 'The AI said ' + v.ai_severity + '. The code raised it.' : v.floor ? 'Raised by the code.' : !v.asked_ai ? 'A simple rule knew it.' : v.ai_severity ? 'The AI and the code agreed.' : ''),
         s.note && h('p', { class: 's-lie' }, '“', visible(s.note.text.slice(0, 150)), s.note.text.length > 150 ? '…' : '', '”'));
     }
-    if (p !== 'open') return [h('p', { class: 's-line' }, device('ai_phone') === false && !s.replay ? 'Waiting for the AI phone' : 'The AI is reading what they did'), onTick(Comb(48, 0, 'think'), x => { const k = Math.min(48, Math.max(0, now() - (s.readAt || now())) / 1000 * (s.replay ? 10 : 2.4)); [...x.children].forEach((i, j) => i.classList.toggle('on', j < k)); })];
+    if (p !== 'open') return [h('p', { class: 's-line' }, device('ai_phone') === false ? 'Waiting for the AI phone' : 'The AI is reading what they did'), onTick(Comb(48, 0, 'think'), x => { const k = Math.min(48, Math.max(0, now() - (s.readAt || now())) / 1000 * 2.4); [...x.children].forEach((i, j) => i.classList.toggle('on', j < k)); })];
     const e = events(s).pop();
     return e ? [e.k === 'cmd' ? $('s-typed', raw(e.raw.slice(0, 220)), h('i')) : $('s-typed', raw(e.raw.slice(0, 80))), h('p', { class: 's-line' }, e.k === 'cmd' ? e.plain : e.k === 'ok' ? 'That password worked. They’re in' : 'Wrong password')] : h('p', { class: 's-line' }, 'Someone is knocking');
   });
@@ -37,9 +36,9 @@ function Screen() {
     const at = p === 'done' ? 3 : p !== 'open' ? 2 : s.n_cmds ? 1 : 0;
     return ['Gets in', 'Types', 'AI reads', 'Verdict'].map((t, i) => h('span', { class: i < at ? 'done' : i === at ? 'on' : null }, t));
   });
-  const count = live($('s-count'), () => ins && [ins.today, db.offline, since()], () => ins && [[ins.today[0], ins.today[0] === 1 ? 'visit today' : 'visits today'], [ins.today[1], 'got in'], [since() || '0', since() ? 'since the last visit' : 'visits so far']].map(([n, t]) => $('', h('strong', null, typeof n === 'number' ? num(n) : n), h('span', null, t))));
+  const count = live($('s-count'), () => ins && [ins.today, db.offline], () => ins && [[ins.today[0], ins.today[0] === 1 ? 'visit today' : 'visits today'], [ins.today[1], 'got in'], [ins.today[2], 'serious']].map(([n, t]) => $('', h('strong', null, typeof n === 'number' ? num(n) : n), h('span', null, t))));
   const parts4 = live($('s-parts'), () => ['honeypot', 'laptop', 'ai_phone'].map(n => db.offline ? n !== 'laptop' ? null : false : device(n)), () => [['honeypot', 'Cloud'], ['laptop', 'Laptop'], ['ai_phone', 'AI phone']].map(([n, t]) => { const up = db.offline ? n === 'laptop' ? false : null : device(n); return h('span', { class: up ? 'up' : up === false ? 'down' : null }, h('i'), t + (up ? '' : up === false ? ' offline' : ' unknown')); }));
-  const move = $('s-over', $('s-top', h('div', { class: 's-brand' }, h('i', { class: 'orb' }), 'PromptTrap'), onTick(h('time'), x => setText(x, clock(now(), false)))), tag, $('s-low', who, steps, act, count, parts4));
+  const move = $('s-over', $('s-top', h('div', { class: 's-brand' }, h('i', { class: 'orb' }), 'PromptTrap'), onTick(h('time'), x => setText(x, clock(now(), false)))), tag, $('s-words', who, steps, act, count, parts4));
   onTick(move, () => { const m = Math.floor(Date.now() / 60e3); if (move.m === m) return; move.m = m; move.style.setProperty('translate', (m % 5 * 2 - 4) + 'px ' + (Math.floor(m / 5) % 5 * 2 - 4) + 'px'); }); // a few pixels a minute, so nothing burns into the screen
   return [Fire('hero-fire', 'panel', { heat, seed: 2.1, pulse: () => kick }), face, h('i', { class: 's-shade' }), move];
 }

@@ -134,6 +134,7 @@ def collect(store, locate, live, payloads=()):
     today = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
     days = [(today - timedelta(days=6 - i)).date() for i in range(7)]
     week, spot = [[0] * 24 for _ in days], {d: i for i, d in enumerate(days)}
+    week_in = [0] * 7  # how many got in each day
     midnight, week_ago = today.timestamp(), now - 7 * 86400
     same_time = {"now": [0, 0, 0, 0], "then": [0, 0, 0, 0]}  # today, and yesterday up to this time of day
     did, techniques, tools, answers = {}, Counter(), Counter(), []
@@ -174,6 +175,7 @@ def collect(store, locate, live, payloads=()):
             local = datetime.fromtimestamp(a)
             if local.date() in spot:
                 week[spot[local.date()]][local.hour] += 1
+                week_in[spot[local.date()]] += bool(got_in)
             tools[re.sub(r"\d{1,3}(\.\d{1,3}){3}", "x.x.x.x", str(client or "Didn't say"))[:80]] += 1
             if n and v:
                 head = plain.headline(v.get("intent"), v.get("floor"), lied, got_in, n)
@@ -232,7 +234,7 @@ def collect(store, locate, live, payloads=()):
     return {"at": round(now * 1000), "from": first_bin * 1000, "bin": BIN * 1000,
             "bins": [[n, high, sid, SEVERITIES[rank] if rank >= 0 else None, head, got_in, lied] for n, high, sid, rank, head, got_in, lied in bins],
             "doors": doors if telnet else None, "today": same_time["now"], "yesterday": same_time["then"] if since and since < midnight - 86400 else None,
-            "week": week, "days": [d.isoformat() for d in days], "did": sorted(([h, n, SEVERITIES[r] if r >= 0 else None] for h, (n, r) in did.items()), key=lambda x: -x[1])[:8],
+            "week": week, "week_in": week_in, "days": [d.isoformat() for d in days], "did": sorted(([h, n, SEVERITIES[r] if r >= 0 else None] for h, (n, r) in did.items()), key=lambda x: -x[1])[:8],
             "techniques": techniques.most_common(8), "tools": tools.most_common(8), "n_tools": len(tools),
             "ai_today": ai_today, "typed_today": typed_today, "events": store.rows("SELECT COUNT(*) FROM events")[0][0],
             "db_size": store.rows("PRAGMA page_count")[0][0] * store.rows("PRAGMA page_size")[0][0],

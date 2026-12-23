@@ -24,7 +24,7 @@ function demoBox() {
   let is = { pot: true, ai: true };
   const press = async name => { try { is = await (await fetch('/demo/' + name, { method: 'POST', headers: { 'X-Demo': '1' } })).json(); } catch { /* the page says it's offline */ } };
   const list = h('div', { class: 'demo-list', hidden: true }), b = (t, f) => btn('', t, async () => { await f(); draw(); });
-  const play = n => () => { db.focus = null; guest = null; nextRerun(); go('live'); return press(n); };
+  const play = n => () => { db.focus = null; guest = null; stopBack(); go('live'); return press(n); };
   const draw = () => fill(list, h('b', null, 'Play an attack'), [['Malware', 'malware'], ['A lie, caught', 'caught'], ['A lie, missed', 'missed'], ['Stolen keys', 'steal'], ['Telnet bot', 'telnet'], ['Three at once', 'three'], ['Password flood', 'flood'], ['Nobody', 'quiet']].map(([t, n]) => b(t, play(n))),
     h('b', null, 'Break something'), b(db.forced ? 'Reconnect the laptop' : 'Unplug the laptop', () => cutLink(!db.forced)), b(is.ai ? 'Switch off the AI phone' : 'Switch on the AI phone', () => press('ai')), b(is.pot ? 'Take down the honeypot' : 'Bring back the honeypot', () => press('pot')));
   const open = btn('cell demo-open', 'Sample data', () => { list.hidden = !list.hidden; open.setAttribute('aria-expanded', String(!list.hidden)); draw(); }, { 'aria-expanded': 'false' });
