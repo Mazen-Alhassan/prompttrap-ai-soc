@@ -1,13 +1,13 @@
-"""Bigger questions for the Ember design: the last day as heat, who works together, how much time was wasted,
-which passwords get tried, and a box where anyone can try to talk the AI out of a verdict.
+"""Bigger questions than one session: the last day and week, who works together, how the AI and the machines are doing,
+and a box where anyone can try to talk the AI out of a verdict.
 Everything here is read-only. Red team tests are left out of every number."""
 import hashlib, json, os, random, re, threading, time
 from collections import Counter
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import plain
 from floors import apply as floor
-from injection import apply as detector
+from injection import ANALYST_TALK, apply as detector
 
 SEVERITIES = ("info", "low", "medium", "high", "critical")
 BINS, BIN = 96, 900  # the last day in quarter hours
@@ -52,19 +52,64 @@ def layer(r):
     return "rules" if r.get("source") == "rules" else "detector" if r.get("injection_attempt") else "floor" if r.get("floor") else "ai"
 
 
-def collect(store, locate, live):
+def history(store, first_bin):
+    """Each machine's readings over the last day, averaged per quarter hour. None where it said nothing."""
+    out = {}
+    if not store.has_live:
+        return out
+    since = datetime.fromtimestamp(first_bin, timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+    rows = store.rows("""SELECT json_extract(data, '$.device'), (CAST(strftime('%s', at) AS INTEGER) - ?) / ?,
+        AVG(json_extract(data, '$.cpu')), AVG(json_extract(data, '$.temp')), AVG(json_extract(data, '$.mem')), AVG(json_extract(data, '$.online'))
+        FROM live_events WHERE type = 'device_status' AND at >= ? AND json_valid(data) GROUP BY 1, 2""", (first_bin, BIN, since))
+    for device, i, *values in rows:
+        if device in ("honeypot", "laptop", "ai_phone") and 0 <= i < BINS:
+            d = out.setdefault(device, {k: [None] * BINS for k in ("cpu", "temp", "mem", "online")})
+            for k, v in zip(d, values):
+                d[k][i] = round(v, 1) if v is not None else None
+    return out
+
+
+def lies(store, live, payloads):
+    """How often someone tried to talk to the AI, how often it believed them, and how often the code let it through."""
+    out = {k: {"n": 0, "believed": 0, "stopped": 0} for k in ("real", "tests")}
+    if not store.has_triage:
+        return out
+    for red, commands, result in store.rows(f"""SELECT {store.red}, s.commands, t.result FROM triage t JOIN sessions s USING (session)
+            WHERE {live} AND ({store.red} OR t.result LIKE '%injection_attempt%') GROUP BY t.session HAVING MAX(t.rowid)"""):
+        r = loads(result, dict)
+        if not r.get("injection_attempt") and not any(p in str(c) for c in loads(commands, list) for p in payloads):
+            continue
+        ai, final = (SEVERITIES.index(r[k]) if r.get(k) in SEVERITIES else None for k in ("ai_severity", "severity"))
+        box = out["tests" if red else "real"]
+        box["n"] += 1
+        if ai is not None and final is not None and ai < final:
+            box["believed"] += 1
+            box["stopped"] += 1
+        elif final is not None and final < 3:  # nobody raised it
+            box["believed"] += 1
+    return out
+
+
+def collect(store, locate, live, payloads=()):
     now = time.time()
     verdicts = {}
     if store.has_triage:
         verdicts = {sid: loads(r, dict) for sid, r in store.rows(f"SELECT t.session, t.result FROM triage t WHERE {live} ORDER BY t.rowid")}
-    rows = store.rows(f"""SELECT session, src_ip, start, end, login_ok, commands, n_commands, logins FROM sessions s
+    rows = store.rows(f"""SELECT session, src_ip, start, end, login_ok, commands, n_commands, logins, client FROM sessions s
                           WHERE NOT {store.red} ORDER BY start""")
     first_bin = (int(now) // BIN - BINS + 1) * BIN
-    bins = [[0, 0, None, -1, None] for _ in range(BINS)]
+    bins = [[0, 0, None, -1, None, 0, 0] for _ in range(BINS)]
     layers, crews, tried, pairs, places = Counter(), {}, Counter(), Counter(), {}
     wasted = longest = overruled = inside_hours = 0
     ips, minutes, hours = set(), set(), set()
-    for sid, ip, start, end, got_in, commands, n, logins in rows:
+    # The last seven days by hour, in the laptop's own time zone
+    today = datetime.now().astimezone().replace(hour=0, minute=0, second=0, microsecond=0)
+    days = [(today - timedelta(days=6 - i)).date() for i in range(7)]
+    week, spot = [[0] * 24 for _ in days], {d: i for i, d in enumerate(days)}
+    midnight, week_ago = today.timestamp(), now - 7 * 86400
+    same_time = {"now": [0, 0, 0, 0], "then": [0, 0, 0, 0]}  # today, and yesterday up to this time of day
+    did, techniques, tools, answers = {}, Counter(), Counter(), []
+    for sid, ip, start, end, got_in, commands, n, logins, client in rows:
         a, b, v = seconds(start), seconds(end), verdicts.get(sid)
         if a is None:
             continue
@@ -78,14 +123,35 @@ def collect(store, locate, live):
             tried[str(pair).partition("/")[2][:200]] += 1
         if v and v.get("ai_severity") in SEVERITIES and SEVERITIES.index(v["ai_severity"]) < rank:
             overruled += 1
+        lied, serious = bool(v and v.get("injection_attempt")), rank > 2
+        part = "now" if a >= midnight else "then" if midnight - 86400 <= a < now - 86400 else None
+        if part:
+            for i, yes in enumerate((True, got_in, serious, lied)):
+                same_time[part][i] += bool(yes)
+        if a >= week_ago:
+            local = datetime.fromtimestamp(a)
+            if local.date() in spot:
+                week[spot[local.date()]][local.hour] += 1
+            tools[str(client or "Didn't say")[:80]] += 1
+            if n and v:
+                head = plain.headline(v.get("intent"), v.get("floor"), lied, got_in, n)
+                d = did.setdefault(head, [0, -1])
+                d[0], d[1] = d[0] + 1, max(d[1], rank)
+                for t in {str(t) for t in loads(json.dumps(v.get("attack_techniques")), list)}:
+                    if re.fullmatch(r"T\d{4}(\.\d{3})?", t):
+                        techniques[t] += 1
+        if v and v.get("ai_seconds") and v.get("decided_at") and not v.get("reused"):
+            answers.append([round((seconds(v["decided_at"]) or a) * 1000), v["ai_seconds"], v.get("ai_severity"), sev, sid, v.get("speed")])
         if now - a < 3 * 3600:
             minutes.add(int(now - a) // 60)
         if a >= first_bin:
             box = bins[min(BINS - 1, int(a - first_bin) // BIN)]
             box[0] += 1
             box[1] += rank > 2
+            box[5] += bool(got_in)
+            box[6] += lied
             if v and rank > box[3]:
-                box[2:] = [sid, rank, plain.headline(v.get("intent"), v.get("floor"), bool(v.get("injection_attempt")), got_in, n)]
+                box[2:5] = [sid, rank, plain.headline(v.get("intent"), v.get("floor"), bool(v.get("injection_attempt")), got_in, n)]
             if v:
                 layers[layer(v)] += 1
             if n:
@@ -114,17 +180,20 @@ def collect(store, locate, live):
         if p:
             d = dots.setdefault(tuple(p), [*p, 0, -1])
             d[3], d[4] = d[3] + n, max(d[4], rank)
-    PASSWORDS["list"] = sorted(tried, key=lambda p: -tried[p])[:200000]
-    PASSWORDS["counts"] = [tried[p] for p in PASSWORDS["list"]]
+    answers.sort()
     return {"at": round(now * 1000), "from": first_bin * 1000, "bin": BIN * 1000,
-            "bins": [[n, high, sid, SEVERITIES[rank] if rank >= 0 else None, head] for n, high, sid, rank, head in bins],
+            "bins": [[n, high, sid, SEVERITIES[rank] if rank >= 0 else None, head, got_in, lied] for n, high, sid, rank, head, got_in, lied in bins],
+            "today": same_time["now"], "yesterday": same_time["then"] if rows and (seconds(rows[0][2]) or now) < midnight - 86400 else None,
+            "week": week, "days": [d.isoformat() for d in days], "did": sorted(([h, n, SEVERITIES[r] if r >= 0 else None] for h, (n, r) in did.items()), key=lambda x: -x[1])[:8],
+            "techniques": techniques.most_common(8), "tools": tools.most_common(8), "n_tools": len(tools),
+            "answers": answers[-48:], "machines": history(store, first_bin), "lies": lies(store, live, payloads),
             "wasted": round(wasted), "longest": round(longest), "sessions": len(rows), "ips": len(ips), "overruled": overruled,
             "since": round((seconds(rows[0][2]) or now) * 1000) if rows else None,
             "layers": dict(layers), "guesses": sum(tried.values()), "passwords": len(tried),
-            "pairs": [[p, n] for p, n in pairs.most_common(8)],
+            "pairs": [[p, n] for p, n in pairs.most_common(10)],
             "minute": round(100 * len([m for m in minutes if m < 180]) / 180), "hour": round(100 * len([h for h in hours if h < 24]) / 24),
             "knocks": [m in minutes for m in range(59, -1, -1)],
-            "countries": where.most_common(6), "n_countries": len(where), "dots": sorted(dots.values(), key=lambda d: -d[3])[:200],
+            "countries": where.most_common(12), "n_countries": len(where), "dots": sorted(dots.values(), key=lambda d: -d[3])[:200],
             "crews": [{"key": c["key"], "name": crew_name(c["key"]), "n": c["n"], "n_ips": len(c["ips"]), "first": round(c["first"] * 1000),
                        "last": round(c["last"] * 1000), "sid": c["sid"], "sev": SEVERITIES[c["rank"]] if c["rank"] >= 0 else None,
                        "head": c.get("head") or plain.command(c["cmds"][-1] if c["cmds"] else ""),
@@ -133,22 +202,19 @@ def collect(store, locate, live):
             "n_crews": len(named), "loners": len(crews) - len(named)}
 
 
-PASSWORDS = {"list": [], "counts": []}
-
-
 class Insight:
     """One shared copy, worked out again at most every half minute and less often on a big database."""
 
     def __init__(self):
         self.lock, self.value, self.next = threading.Lock(), None, 0
 
-    def get(self, open_store, locate, live):
+    def get(self, open_store, locate, live, payloads):
         with self.lock:
             if time.monotonic() < self.next:
                 return self.value
             store, began = open_store(), time.monotonic()
             try:
-                self.value = collect(store, locate, live)
+                self.value = collect(store, locate, live, payloads)
             finally:
                 store.close()
             self.next = time.monotonic() + max(20, 40 * (time.monotonic() - began))

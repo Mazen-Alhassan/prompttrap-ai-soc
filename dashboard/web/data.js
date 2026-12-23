@@ -11,7 +11,7 @@ const serverNow = () => Date.now() + db.skew;
 const now = () => db.offline ? db.lastSync : serverNow();
 const ago = t => {
   const s = Math.max(0, (serverNow() - t) / 1000);
-  return s < 5 ? 'just now' : s < 60 ? Math.floor(s) + ' s ago' : s < 7200 ? Math.floor(s / 60) + ' min ago' : Math.floor(s / 3600) + ' h ago';
+  return s < 5 ? 'just now' : s < 60 ? Math.floor(s) + ' s ago' : s < 7200 ? Math.floor(s / 60) + ' min ago' : s < 172800 ? Math.floor(s / 3600) + ' h ago' : Math.floor(s / 86400) + ' days ago';
 };
 
 /* ---------- Connection ---------- */

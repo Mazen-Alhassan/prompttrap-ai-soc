@@ -47,11 +47,47 @@ function sketch() { // one portrait per frame, only those near the screen
 /* ---------- Small pieces ---------- */
 const Say = t => t === 'Analyzing' ? 'The AI is reading what they did' : t;
 const Eyebrow = text => h('span', { class: 'eyebrow' }, h('i', { class: 'orb' }), h('span', null, text));
+const Panel = (cls, title, side, ...body) => h('section', { class: 'panel ' + cls }, title && h('header', { class: 'head' }, h('h2', null, title), side), body);
 const Arrow = (text, onclick) => h('button', { type: 'button', class: 'link', onclick }, text, h('span', { 'aria-hidden': 'true' }, ' →'));
 const Glass = (cls, card, foot) => $('glass ' + cls, $('card', card), foot && $('foot', foot));
 const Sev = sev => h('span', { class: 'sev ' + sevClass(sev) }, glyph(sev), cap(sev));
 function Comb(n, on, cls = '') { // a row of ticks, lit one after another
   return h('div', { class: 'comb ' + cls, 'aria-hidden': 'true' }, Array.from({ length: n }, (_, i) => { const k = typeof on === 'function' ? on(i) : i < on ? 'on' : ''; return h('i', { class: k || null, vars: { '--i': i } }); }));
+}
+
+/* ---------- Charts. One measure each, and pointing at a mark says what it is ---------- */
+const pointer = h('div', { class: 'pointer', hidden: true });
+addEventListener('pointermove', e => {
+  const el = e.target.closest && e.target.closest('[data-tip]');
+  pointer.hidden = !el; if (!el) return;
+  setText(pointer, el.dataset.tip);
+  const w = pointer.offsetWidth, x = Math.max(8, Math.min(innerWidth - w - 8, e.clientX - w / 2)), y = e.clientY - pointer.offsetHeight - 14;
+  pointer.style.transform = `translate(${x}px, ${y < 8 ? e.clientY + 20 : y}px)`;
+}, { passive: true });
+function Hours(values, name) { // 24 thin bars, one an hour
+  const top = Math.max(1, ...values), at = i => new Date(ins.from + i * 3600e3);
+  return h('div', { class: 'hours' }, values.map((v, i) => h('i', { class: v ? 'on' : null, vars: { '--v': v / top }, 'data-tip': plural(v, ...name) + ', ' + clock(at(i), false) + ' to ' + clock(at(i + 1), false) })));
+}
+function Bars(rows) { // [label, number, tip, onclick]
+  const top = Math.max(1, ...rows.map(r => r[1]));
+  return h('ol', { class: 'bars' }, rows.map(([label, n, tip, onclick]) => h('li', { 'data-tip': tip || null, class: onclick ? 'go' : null, onclick }, h('span', { class: 'name' }, label), h('span', { class: 'n' }, num(n)), h('i', { vars: { '--v': n / top } }))));
+}
+function Line(name, values, { unit = '%', lo = 0, hi = 100 } = {}) { // one reading over the last day
+  const known = values.filter(v => v != null), show = v => v == null ? 'No reading' : (unit === '%' ? Math.round(v) : v.toFixed(1)) + unit;
+  if (!known.length) return $('line none', h('b', null, name), h('span', null, 'No readings yet'));
+  lo = Math.min(lo, ...known); hi = unit === '%' ? Math.min(100, Math.max(20, ...known.map(v => v * 1.15))) : Math.max(hi, ...known);
+  const y = v => 97 - (v - lo) / (hi - lo || 1) * 92; let d = '', area = '', open = null;
+  values.forEach((v, i) => {
+    const last = i === values.length - 1;
+    if (v != null) { d += (open == null ? 'M' : 'L') + (i + .5) * 10 + ' ' + y(v).toFixed(1); if (open == null) { open = i; area += 'M' + (i + .5) * 10 + ' 100'; } area += 'L' + (i + .5) * 10 + ' ' + y(v).toFixed(1); }
+    if (open != null && (v == null || last)) { area += 'L' + ((v == null ? i - 1 : i) + .5) * 10 + ' 100Z'; if (v == null) open = null; }
+  });
+  const mean = known.reduce((a, b) => a + b, 0) / known.length, read = h('b', null, show(mean)), when = h('span', null, 'on average'), cross = h('i', { class: 'cross' });
+  const plot = h('div', { class: 'plot', role: 'img', 'aria-label': name + ' over the last day. Average ' + show(mean) + ', lowest ' + show(Math.min(...known)) + ', highest ' + show(Math.max(...known)) },
+    h('svg', { viewBox: '0 0 ' + values.length * 10 + ' 100', preserveAspectRatio: 'none', 'aria-hidden': 'true' }, h('path', { class: 'area', d: area }), h('path', { class: 'stroke', d })), cross);
+  plot.addEventListener('pointermove', e => { const r = plot.getBoundingClientRect(), i = Math.max(0, Math.min(values.length - 1, Math.floor((e.clientX - r.left) / r.width * values.length))); setText(read, show(values[i])); setText(when, 'at ' + clock(ins.from + i * ins.bin, false)); cross.style.left = (i + .5) / values.length * 100 + '%'; plot.classList.add('on'); });
+  plot.addEventListener('pointerleave', () => { setText(read, show(mean)); setText(when, 'on average'); plot.classList.remove('on'); });
+  return $('line', $('read', h('span', null, name + ', 24 h'), read, when), plot, $('range', h('span', null, 'Low ' + show(Math.min(...known))), h('span', null, 'High ' + show(Math.max(...known)))));
 }
 
 /* ---------- Heat: how busy the honeypot is right now, from 0 to 1 ---------- */
@@ -117,7 +153,7 @@ function turnGlobe(force) {
   if (!W || !H) return;
   if (el.width !== W || el.height !== H) { el.width = W; el.height = H; }
   if (!globe.drag && !still) { globe.v += (.0016 - globe.v) * .03; globe.spin += globe.v; }
-  const c = el.getContext('2d'), R = Math.min(W * .44, H * .425), X = W / 2, Y = H / 2, cs = Math.cos(globe.spin), sn = Math.sin(globe.spin), ct = Math.cos(globe.tilt), st = Math.sin(globe.tilt);
+  const c = el.getContext('2d'), R = Math.min(W * .43, H * .43), X = W / 2, Y = H / 2, cs = Math.cos(globe.spin), sn = Math.sin(globe.spin), ct = Math.cos(globe.tilt), st = Math.sin(globe.tilt);
   const put = ([x, y, z], r = 1) => { const a = x * cs + z * sn, b = z * cs - x * sn; return [X + a * R * r, Y - (y * ct - b * st) * R * r, y * st + b * ct]; };
   c.clearRect(0, 0, W, H);
   const glow = c.createRadialGradient(X, Y, R * .96, X, Y, R * 1.12); glow.addColorStop(0, 'rgba(255,190,90,.42)'); glow.addColorStop(1, 'rgba(255,120,40,0)');

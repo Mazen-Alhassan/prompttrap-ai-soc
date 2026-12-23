@@ -14,15 +14,12 @@ from injection import ANALYST_TALK  # plain.py makes the project's own modules i
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB = os.path.join(HERE, "web")
-FILES = {"/": ("index.html", "text/html; charset=utf-8"),
-         "/poster.css": ("poster.css", "text/css; charset=utf-8"),
-         **{f"/{n}.woff2": (f"{n}.woff2", "font/woff2") for n in ("saira", "b612", "b612-bold", "spline-mono", "michroma")},
+FILES = {"/": ("index.html", "text/html; charset=utf-8"), "/style.css": ("style.css", "text/css; charset=utf-8"),
          "/icon.svg": ("icon.svg", "image/svg+xml"),
-         **{f"/{n}.js": (f"{n}.js", "text/javascript; charset=utf-8") for n in ("safe", "data", "pages", "land", "poster", "app")}}
-# The second design, on /ember. It shares safe.js, data.js and land.js
-FILES.update({"/ember": ("../ember/index.html", "text/html; charset=utf-8"), "/ember/ember.css": ("../ember/ember.css", "text/css; charset=utf-8"),
-              **{f"/ember/{n}.woff2": (f"../ember/{n}.woff2", "font/woff2") for n in ("jakarta", "dm-sans", "dm-mono")},
-              **{f"/ember/{n}.js": (f"../ember/{n}.js", "text/javascript; charset=utf-8") for n in ("gl", "people", "fire", "parts", "page", "main")}})
+         **{f"/{n}.woff2": (f"{n}.woff2", "font/woff2") for n in ("jakarta", "dm-sans", "dm-mono")},
+         **{f"/{n}.js": (f"{n}.js", "text/javascript; charset=utf-8")
+            for n in ("safe", "data", "pages", "land", "gl", "people", "fire", "parts", "views", "main")}}
+FILES["/ember"] = FILES["/"]  # the address it had at first
 SECURITY = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
                                "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
@@ -420,9 +417,7 @@ class Handler(BaseHTTPRequestHandler):
                 finally:
                     store.close()
             if url.path == "/api/insight":
-                return self.json(INSIGHT.get(lambda: Store(DB), locate, LIVE))
-            if url.path == "/api/passwords":  # the page checks your password itself, so it never leaves the browser
-                return self.json(insight.PASSWORDS)
+                return self.json(INSIGHT.get(lambda: Store(DB), locate, LIVE, PAYLOADS))
             if url.path == "/api/events" and self.command == "GET":
                 return self.stream(parse_qs(url.query))
             m = re.fullmatch(r"/api/session/([\w-]{1,64})", url.path, re.A)

@@ -170,6 +170,14 @@ class Demo:
             for i, last in enumerate(ips):
                 for _ in range(random.randint(1, 4)):
                     lines += self.session(name, now - random.uniform(1.5, 23.5) * 3600, ip=f"203.0.113.{last}")
+        for days_ago in range(6, 0, -1):  # a thinner week before that
+            at = now - (days_ago + 1) * 86400
+            while at < now - days_ago * 86400:
+                ip, _, logins = random.choices(GUESSERS, [g[1] for g in GUESSERS])[0]
+                lines += self.visit(at, ip, "SSH-2.0-Go", random.sample(logins, min(len(logins), 1)), works=False)
+                at += random.expovariate(1 / (300 + 220 * math.sin(at / 3600 % 24 / 3.8)))
+            for name in random.sample(["malware", "steal", "key", "probe", "recon"], 3):
+                lines += self.session(name, now - days_ago * 86400 - random.uniform(0, 80000))
         at = now - 24 * 3600
         while at < now - 45:
             ip, _, logins = random.choices(GUESSERS, [g[1] for g in GUESSERS])[0]
@@ -177,6 +185,14 @@ class Demo:
             hour = (now - at) / 3600  # quieter and busier hours
             at += random.expovariate(1 / (85 + 45 * math.sin(hour * .9) + 22 * math.sin(hour * 2.3)))
         conn = store.connect()
+        for i in range(24 * 12, 0, -1):  # what the machines said over the day, every five minutes
+            t, w = now - i * 300, math.sin(i / 23)
+            busy = max(0, math.sin(i / 9) * .6 + random.uniform(-.2, .5))
+            stamp = datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            store.emit(conn, "device_status", data={"device": "honeypot", "online": True, "cpu": round(5 + 5 * busy + random.uniform(0, 3), 1), "mem": .7}, at=stamp)
+            store.emit(conn, "device_status", data={"device": "laptop", "online": True, "cpu": round(14 + 12 * busy + random.uniform(0, 6), 1), "temp": round(48 + 3 * w + 6 * busy, 1), "mem": 5.3}, at=stamp)
+            if not 82 < i < 107:  # it was off for two hours
+                store.emit(conn, "device_status", data={"device": "ai_phone", "online": True, "cpu": round(8 + 70 * busy), "temp": round(31.5 + 8 * busy + w, 1), "mem": 2.6}, at=stamp)
         store.add_lines(conn, [line for _, line in sorted(lines)])
         conn.execute("CREATE TABLE IF NOT EXISTS triage (session TEXT, model TEXT, result TEXT, seconds REAL, PRIMARY KEY (session, model))")
         triage.live(conn, 10 ** 6, None, None, watch.READY, watch.DONE, True)
