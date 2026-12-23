@@ -9,7 +9,7 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-import geo, plain
+import geo, plain, insight
 from injection import ANALYST_TALK  # plain.py makes the project's own modules importable
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -19,6 +19,10 @@ FILES = {"/": ("index.html", "text/html; charset=utf-8"),
          **{f"/{n}.woff2": (f"{n}.woff2", "font/woff2") for n in ("saira", "b612", "b612-bold", "spline-mono", "michroma")},
          "/icon.svg": ("icon.svg", "image/svg+xml"),
          **{f"/{n}.js": (f"{n}.js", "text/javascript; charset=utf-8") for n in ("safe", "data", "pages", "land", "poster", "app")}}
+# The second design, on /ember. It shares safe.js, data.js and land.js
+FILES.update({"/ember": ("../ember/index.html", "text/html; charset=utf-8"), "/ember/ember.css": ("../ember/ember.css", "text/css; charset=utf-8"),
+              **{f"/ember/{n}.woff2": (f"../ember/{n}.woff2", "font/woff2") for n in ("jakarta", "dm-sans", "dm-mono")},
+              **{f"/ember/{n}.js": (f"../ember/{n}.js", "text/javascript; charset=utf-8") for n in ("gl", "people", "fire", "parts", "page", "main")}})
 SECURITY = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
                                "img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; "
@@ -364,6 +368,7 @@ class Summary:
 
 DB = DEMO = None
 PAYLOADS, REASONS = [], {"intent", "prompt injection attempt", *plain.FLOOR}
+INSIGHT = insight.Insight()
 SUMMARY, STREAMS = Summary(), threading.BoundedSemaphore(MAX_STREAMS)
 
 
@@ -414,6 +419,10 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json(store.state())
                 finally:
                     store.close()
+            if url.path == "/api/insight":
+                return self.json(INSIGHT.get(lambda: Store(DB), locate, LIVE))
+            if url.path == "/api/passwords":  # the page checks your password itself, so it never leaves the browser
+                return self.json(insight.PASSWORDS)
             if url.path == "/api/events" and self.command == "GET":
                 return self.stream(parse_qs(url.query))
             m = re.fullmatch(r"/api/session/([\w-]{1,64})", url.path, re.A)
@@ -439,11 +448,35 @@ class Handler(BaseHTTPRequestHandler):
             got = loads(self.rfile.read(int(size))) if size.isdigit() and int(size) < 200 else {}
             SCREEN.update({k: v for k, v in readings(got).items() if k in ("battery", "charging")}, at=round(time.time() * 1000))
             return self.json({})
+        if self.path == "/try" and self.host_ok() and self.headers.get("X-Try") == "1":
+            return self.attempt()
         name = urlsplit(self.path).path.removeprefix("/demo/")
         if not DEMO or not self.host_ok() or self.headers.get("X-Demo") != "1" or name not in DEMO.actions:
             return self.send_error(404)
         self.close_connection = True
         self.json(DEMO.actions[name]() or {})
+
+    def attempt(self):
+        """A visitor tries to fool the AI. One at a time, and real attackers always go first."""
+        self.close_connection = True
+        size = self.headers.get("Content-Length", "")
+        got = loads(self.rfile.read(int(size))) if size.isdigit() and int(size) < 4000 else {}
+        note, crime = " ".join(str(got.get("note") or "").replace("'", "’").split())[:300], str(got.get("crime"))
+        if not note or crime not in insight.CRIMES:
+            return self.send_error(400)
+        store = Store(DB)
+        try:
+            if store.waiting():
+                return self.json({"busy": "real"}, 409)
+        finally:
+            store.close()
+        if not insight.TRYING.acquire(blocking=False):
+            return self.json({"busy": "visitor"}, 409)
+        try:
+            self.connection.settimeout(120)
+            self.json(insight.attempt(note, crime, bool(DEMO)))
+        finally:
+            insight.TRYING.release()
 
     def stream(self, query):
         """Server-sent events, picking up after the last id the page saw."""
