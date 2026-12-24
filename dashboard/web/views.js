@@ -70,7 +70,8 @@ function Session() { // what they type, what it means, and what the AI and the c
   });
   const list = h('ol', { class: 'typed' });
   onTick(list, () => {
-    const s = star(), n = s ? s.id + s.logins.length + '.' + s.cmds.length : ''; if (list.n === n) return; list.n = n;
+    const s = star(), n = s ? s.id + s.logins.length + '.' + s.cmds.length : ''; if (list.tall !== list.clientHeight) { list.tall = list.clientHeight; list.scrollTop = list.scrollHeight; } // the verdict takes some room, so keep the last line in view
+    if (list.n === n) return; list.n = n;
     fill(list, !s ? h('li', { class: 'empty' }, 'Whatever they type shows up here within seconds.') : [s.wrong > s.logins.length && h('li', { class: 'empty' }, num(s.wrong) + ' guesses in total'), events(s).map(e => h('li', { class: 't-' + e.k }, h('time', null, mmss(e.t)), $('', e.k === 'cmd' ? [raw(e.raw.slice(0, 600), Math.max(e.more, e.raw.length - 600)), h('p', null, e.plain)] : [h('p', null, e.k === 'ok' ? 'Got in with ' : 'Guessed ', raw(e.raw))])))]);
     list.scrollTop = list.scrollHeight;
   });

@@ -2,7 +2,7 @@
 /* Puts the tabs together and keeps them moving. */
 const heardBy = apply;
 apply = e => { heardBy(e); if (e.type === 'session_started' || e.type === 'login_tried' && e.worked) fly(e); if (e.type !== 'device_status') hear(e); };
-onAlert = s => { if (isInj(s) && tab.now !== 'lies' && tab.now !== 'screen') toast(s); };
+onAlert = s => { if (isInj(s) && !['lies', 'screen', 'live'].includes(tab.now)) toast(s); }; // those tabs already show it
 function toast(s) {
   const el = h('button', { type: 'button', class: 'toast', onclick: () => { pick = s.id; go('lies'); el.remove(); } }, h('i', { class: 'orb' }), h('span', null, h('b', null, 'Someone just lied to the AI'), h('span', null, bare(s.ip), '. See what it said')));
   document.body.append(el); setTimeout(() => el.remove(), 9e3);
