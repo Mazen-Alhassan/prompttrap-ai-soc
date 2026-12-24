@@ -95,19 +95,22 @@ function apply(e) { // one live event
   if (e.type === 'verdict' && e.session) {
     const v = e.session;
     db.open.delete(v.id); keep(v);
-    Object.assign(e, { red: v.red, sev: v.verdict && v.verdict.severity, inj: isInj(v), in: v.in });
+    Object.assign(e, { red: v.red, sev: v.verdict && v.verdict.severity, inj: isInj(v), in: v.in, ended: v.ended });
     if (isInj(v)) db.inj = [v, ...db.inj.filter(x => x.id !== v.id)].slice(0, 12);
     finished(v);
   }
-  if (e.type === 'alert' && db.views.has(e.sid) && serverNow() - e.at < 120e3) onAlert(db.views.get(e.sid));
+  if (e.type === 'alert' && db.views.has(e.sid) && serverNow() - e.at < 120e3 && !isOld(db.views.get(e.sid))) onAlert(db.views.get(e.sid));
   toFeed(e);
 }
 let onAlert = () => {}; // set by app.js
 
 /* ---------- The one session on the main card ---------- */
 const phaseOf = s => s.verdict ? 'done' : s.phase;
-const worth = s => s.in ? (s.phase === 'open' ? 3 : 2) : floodRow() && floodRow().ip === s.ip ? 0 : s.phase === 'open' ? 1 : 0;
+const isOld = s => !!s.ended && now() - s.ended > 6e5; // it ended while the laptop was asleep, so it's not live anymore
+const backlog = () => db.offline ? 0 : [...db.open.values()].filter(isOld).length;
+const worth = s => isOld(s) ? 0 : s.in ? (s.phase === 'open' ? 3 : 2) : floodRow() && floodRow().ip === s.ip ? 0 : s.phase === 'open' ? 1 : 0;
 function finished(v) {
+  if (isOld(v)) return;
   const serious = rank(v.verdict && v.verdict.severity) > 2, mine = db.focus && db.focus.id === v.id;
   if (serious || mine || (v.in && !db.focus)) { db.focus = v; db.until = serverNow() + (isInj(v) ? 28e3 : serious ? 15e3 : v.in ? 9e3 : 6e3); }
 }
@@ -144,7 +147,7 @@ function toFeed(e) {
   if (e.type === 'command_typed') add({ kind: 'cmd', raw: e.text });
   if (e.type === 'session_ended' && db.inside.has(e.sid)) add({ kind: 'end' });
   // A guesser's routine verdict would only repeat the row above it
-  if (e.type === 'verdict' && (e.in || e.inj || rank(e.sev) > 1)) add({ kind: 'verdict', sev: e.sev, inj: e.inj });
+  if (e.type === 'verdict' && (e.in || e.inj || rank(e.sev) > 1)) add({ kind: 'verdict', sev: e.sev, inj: e.inj, late: e.ended && e.at - e.ended > 6e5 ? e.ended : 0 });
 }
 const isFlood = r => r.kind === 'fail' && r.n >= 10 && r.n / Math.max(1, (r.at - r.first) / 1000) > .2;
 const busy = r => isFlood(r) && !db.offline && now() - r.at < 5e3 ? 1 : 0; // a flood in progress stays on top
@@ -190,7 +193,7 @@ function status() {
   if (f) return { ...describe(f), more: others(f).length };
   if (fl) return { k: 'flood', ip: fl.ip, place: '', pill: 'Flood', word: () => num(fl.n), label: 'password guesses', title: 'One IP is guessing nonstop', sub: gotIn(fl) ? 'One guess has worked.' : 'No login has worked yet, so nobody is inside.', short: 'One IP is guessing passwords nonstop' };
   if (pot === null) return { k: 'lost', pill: 'No signal', word: () => '?', title: 'No word from the honeypot yet', short: 'No word from the honeypot yet', sub: 'It may be off, or the live pipeline isn’t running.' };
-  return { k: 'quiet', pill: 'Quiet', word: () => 'Quiet', title: 'Nobody is connected', short: 'Nobody is connected', live: () => 'The honeypot is on and listening.' + (db.sum.last_event ? ' Last visitor ' + ago(lastEvent()) + '.' : '') };
+  return { k: 'quiet', pill: 'Quiet', word: () => 'Quiet', title: 'Nobody is connected', short: backlog() ? 'Catching up on ' + plural(backlog(), 'visit') : 'Nobody is connected', live: () => 'The honeypot is on and listening.' + (db.sum.last_event ? ' Last visitor ' + ago(lastEvent()) + '.' : '') };
 }
 const noLink = () => db.why === 'database' ? 'The laptop answers, but its database doesn’t' : 'Can’t reach the laptop';
 const others = f => [...db.open.values()].filter(s => s.in && s !== f);

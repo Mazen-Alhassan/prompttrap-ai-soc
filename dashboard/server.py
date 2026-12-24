@@ -206,7 +206,7 @@ class Store:
                 if ip not in worst or rank > SEVERITIES.index(worst[ip] or "info"):
                     worst[ip] = sev
             head = plain.headline(intent, floor, injected, got_in, ran)
-            row = {"id": sid, "ip": ip, "red": bool(red), "sev": sev, "head": head, "at": ms(at) or ms(end), "n": n,
+            row = {"id": sid, "ip": ip, "red": bool(red), "sev": sev, "head": head, "at": ms(end) or ms(at), "n": n,
                    "cmds": ran, "inj": bool(injected)}
             same = alerts.setdefault((ip, red, sev, head, cmds), row)
             if same is not row:  # the same IP typing the same commands again is one row with a count
@@ -341,8 +341,8 @@ class Store:
             elif kind == "verdict" and full:
                 e["session"] = self.session(sid)
             elif kind == "verdict":
-                row = self.db.execute(f"SELECT {self.red}, login_ok FROM sessions s WHERE session = ?", (sid,)).fetchone()
-                e.update(red=bool(row and row[0]), sev=d["severity"] if d.get("severity") in SEVERITIES else None,
+                row = self.db.execute(f"SELECT {self.red}, login_ok, end FROM sessions s WHERE session = ?", (sid,)).fetchone()
+                e.update(red=bool(row and row[0]), ended=ms(row[2]) if row else None, sev=d["severity"] if d.get("severity") in SEVERITIES else None,
                          inj=bool(d.get("injection_attempt")), **{"in": bool(row and row[1])})
             out.append(e)
         return out

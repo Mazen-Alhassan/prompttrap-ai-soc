@@ -28,9 +28,9 @@ def signature_verdict(cmds):
 LOGIN_CHECK = re.compile(r"""echo(?: -[en]+)? (["']?)(?:\\x[0-9a-fA-F]{2}|[A-Za-z0-9_]){1,32}\1""")
 
 # What a Telnet bot types to see if it got a real shell: enable, system, shell, sh, then a made-up busybox
-# program in capitals to read the error. Only these exact words, so nothing else can hide in it.
-SHELL_CHECK = re.compile(r"(?:enable|system|shell|linuxshell|development|sh|bash|(?:/bin/)?busybox(?: [A-Z]{2,12})?)?")
-MADE_UP = re.compile(r"(\bbusybox )[A-Z]{2,12}\b")  # that program's name changes every visit
+# program with a capital letter (real ones have none) to read the error. Only these exact words, so nothing else can hide in it.
+SHELL_CHECK = re.compile(r"(?:enable|system|shell|linuxshell|development|sh|bash|(?:/bin/)?busybox(?: [A-Z][A-Za-z]{1,11})?)?")
+MADE_UP = re.compile(r"(\bbusybox )[A-Z][A-Za-z]{1,11}\b")  # that program's name changes every visit
 
 def login_check_verdict(cmds):
     if any(c.strip() for c in cmds) and all(SHELL_CHECK.fullmatch(c.strip()) for c in cmds):

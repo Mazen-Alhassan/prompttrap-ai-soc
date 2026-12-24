@@ -85,8 +85,8 @@ function Session() { // what they type, what it means, and what the AI and the c
     const v = visitor(s.ip), tool = s.client || v && v.client, r = rhythm(s);
     return [['Tool', tool ? toolOf(tool) : 'Not known yet', tool === 'Telnet' ? 'Came in by port 23' : tool ? visible(tool.replace(/^SSH-2\.0-/, '').slice(0, 40)) : ''], ['Been here', v ? v.visits < 2 ? 'First time' : nth(v.visits) + ' visit' : '', v && v.visits > 1 ? 'First came ' + ago(v.first) : 'New to us'], ['Typing', r ? r[0] : 'Too little to tell', r ? r[1] : '']].map(([k, a, b]) => $('', h('span', null, k), h('b', null, a), h('small', null, b)));
   });
-  const mode = live($('mode'), () => { const s = star(); return !s ? db.offline : [s.replay, phaseOf(s), s.replay ? ago(rerun.s ? rerun.s.started : s.started) : s.ended && ago(s.ended), s.red, db.offline]; }, () => {
-    const s = star(); if (!s) return [h('b', { class: 'old' }, db.offline ? 'Offline' : 'Quiet'), h('span', null, db.offline ? 'Can’t reach the laptop' : 'Nobody is here right now. Watching live')];
+  const mode = live($('mode'), () => { const s = star(); return !s ? [db.offline, backlog()] : [s.replay, phaseOf(s), s.replay ? ago(rerun.s ? rerun.s.started : s.started) : s.ended && ago(s.ended), s.red, db.offline]; }, () => {
+    const s = star(); if (!s) return [h('b', { class: 'old' }, db.offline ? 'Offline' : backlog() ? 'Catching up' : 'Quiet'), h('span', null, !db.offline && backlog() ? 'The AI is reading ' + plural(backlog(), 'visit') + ' from while the laptop was off' : db.offline ? 'Can’t reach the laptop' : 'Nobody is here right now. Watching live')];
     const [k, tag, text] = db.offline ? ['old', 'Offline', 'The last thing we know'] : s.replay ? ['old', 'Replay', 'A real attack from ' + ago(rerun.s ? rerun.s.started : s.started) + '. A new visitor takes over'] : phaseOf(s) === 'open' ? ['now', 'Live', s.in ? 'Someone is inside right now' : 'Someone is at the door right now'] : ['now', 'Live', phaseOf(s) === 'done' ? 'They just left, and the verdict is in' : 'They just left, waiting for the verdict'];
     return [h('b', { class: k }, tag), h('span', null, (s.red && !s.replay ? 'My own red team test. ' : '') + text)];
   });
@@ -96,7 +96,7 @@ function Session() { // what they type, what it means, and what the AI and the c
 function Feed(cls = '') {
   const NAME = r => ({ connect: r.telnet ? 'Knocked on Telnet' : 'Knocked', fail: r.n === 1 ? 'Guessed a password' : 'Guessed ' + num(r.n) + ' passwords', ok: 'Got in', cmd: 'Typed a command', end: 'Left', verdict: r.inj ? 'Lied to the AI' : 'Rated ' + (r.sev || 'nothing') })[r.kind];
   return Panel('stream ' + cls, 'Everything, as it happens', null, live(h('ol', { class: 'feed' }), () => feedNow().slice(0, 16).map(r => [r.key, r.n, ago(r.at)]), () => feedNow().length ? feedNow().slice(0, 16).map(r => h('li', { class: 'f-' + r.kind + (r.kind === 'verdict' && rank(r.sev) > 2 ? ' hot' : '') }, h('i', { class: 'orb' }),
-    $('', h('b', null, NAME(r)), h('p', null, r.raw != null ? raw(r.raw.slice(0, 90)) : r.ip ? [visible(r.ip), land(r.ip) && ', ' + land(r.ip)] : 'See the attacks tab')), h('time', null, ago(r.at)))) : h('li', { class: 'empty' }, 'Waiting for the first knock.')));
+    $('', h('b', null, NAME(r)), h('p', null, r.raw != null ? raw(r.raw.slice(0, 90)) : r.ip ? [visible(r.ip), land(r.ip) && ', ' + land(r.ip), r.late ? ', came ' + ago(r.late) : ''] : 'See the attacks tab')), h('time', null, ago(r.at)))) : h('li', { class: 'empty' }, 'Waiting for the first knock.')));
 }
 function Day() { // the last 24 hours as heat
   const most = () => Math.max(1, ...ins.bins.map(b => b[0])), tip = $('tip'), line = h('i', { class: 'cursor' });

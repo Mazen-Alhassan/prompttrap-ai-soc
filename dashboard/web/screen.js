@@ -11,10 +11,10 @@ const isFull = () => !!document.fullscreenElement;
 function Screen() {
   const face = $('hero-face');
   onTick(face, () => { if (sideways.matches) { if (face.key) { face.key = null; fill(face); } return; } const s = star() || lastSeen(), key = s && s.ip + crews.has(s.ip); if (!s || tab.now !== 'screen' || face.key === key) return; face.key = key; const el = Face(s.ip, 640, 900, { mode: 1 }), old = face.lastChild; face.append(el); if (old) setTimeout(() => old.remove(), 1200); });
-  const tag = live($('s-tag'), () => { const s = star(); return [db.offline, s && [phaseOf(s), s.in, !!s.ended, s.red]]; }, () => {
+  const tag = live($('s-tag'), () => { const s = star(); return [db.offline, backlog(), s && [phaseOf(s), s.in, !!s.ended, s.red]]; }, () => {
     const s = star();
     if (db.offline) return h('b', { class: 'old' }, 'Laptop offline');
-    if (!s) return [h('b', { class: 'old' }, 'Quiet'), h('span', null, 'Watching live')];
+    if (!s) return [h('b', { class: 'old' }, backlog() ? 'Catching up' : 'Quiet'), h('span', null, backlog() ? plural(backlog(), 'visit') + ' to read' : 'Watching live')];
     return [h('b', { class: 'now' }, 'Live'), h('span', null, s.red ? 'My own red team test' : s.ended ? 'They just left' : s.in ? 'Someone is inside' : 'Someone is at the door')];
   });
   const who = live($('s-who'), () => { const s = star(); return s && [s.ip, s.red, placeOf(s.ip), crews.has(s.ip)]; }, () => { const s = star();

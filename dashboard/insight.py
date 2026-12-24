@@ -15,7 +15,7 @@ NAMES = ("Paper Copper Velvet Hollow Static Amber Crooked Silent Salted Rusty Bo
          "Lucky Broken Folded Gilded").split(), ("Lantern Magpie Orchard Compass Anchor Sparrow Teacup Lighthouse Matchbox Beetle Accordion "
          "Umbrella Pigeon Carousel Kettle Pocketwatch Harbor Thimble Weathervane Moth").split()
 CHANGES = [(re.compile(p), r) for p, r in (  # what differs between two runs of the same script
-    (r"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b", "IP"), (r"[A-Za-z0-9+/=]{40,}", "BLOB"), (r"\b[0-9a-f]{8,}\b", "HEX"), (r"\d{3,}", "N"), (r"(?<=busybox )[A-Z]{2,12}\b", "X"))]
+    (r"\b\d{1,3}(\.\d{1,3}){3}(:\d+)?\b", "IP"), (r"[A-Za-z0-9+/=]{40,}", "BLOB"), (r"\b[0-9a-f]{8,}\b", "HEX"), (r"\d{3,}", "N"), (r"(?<=busybox )[A-Z][A-Za-z]{1,11}\b", "X"))]
 
 
 def loads(text, kind):

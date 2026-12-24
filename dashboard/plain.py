@@ -67,7 +67,7 @@ ORDINARY = [
     ("Moved to another folder", r"cd|pushd|popd", None),
     ("Read a file", r"cat|less|more|head|tail|strings|hexdump|od", None),
     ("Searched through text", r"grep|egrep|awk|sed|cut|sort|uniq|wc|tr|tee|xargs|read|test|\[+", None),
-    ("Asked for a command prompt", r"sh|bash|ash|shell|enable|system|linuxshell|su", None),
+    ("Asked for a command prompt", r"sh|bash|ash|shell|enable|system|(?:enable)?linuxshell|su", None),
     ("Checked the settings", r"env|printenv|export|set|unset|alias|history|date|locale|ulimit", None),
     ("Paused or left", r"exit|logout|sleep|true|false|wait|clear|quit|fi|done|:", None),
 ]
@@ -155,7 +155,7 @@ def describe_part(words, depth):
         return 0, TELLING[0][0]
     if any("/cron" in w for w in written):
         return 13, "Set something to run on a schedule"
-    if words and words[0].rsplit("/", 1)[-1] == "busybox" and (len(words) == 1 or re.fullmatch(r"[A-Z]{2,12}", words[1])):
+    if words and words[0].rsplit("/", 1)[-1] == "busybox" and (len(words) == 1 or re.fullmatch(r"[A-Z][A-Za-z]{1,11}", words[1])):
         return 899, "Tested if a real shell is answering"
     while words and (words[0].rsplit("/", 1)[-1] in WRAPPERS or re.fullmatch(r"\w+=.*", words[0], re.S)):
         if words[0].startswith("HIST"):
@@ -197,6 +197,7 @@ def describe_all(cmd, depth=0):
 
 
 TYPED_IN = re.compile(r"(\\x7[fF]|\\177)(\\x45\\x4[cC]\\x46|\\105\\114\\106|ELF)|(\\x[0-9a-fA-F]{2}){40}")
+WRITE_TEST = re.compile(r"\becho\b[^;|&]*>\s*(\S+/\.\w+)\s*;[^;]*\bcat\s+\1\s*;")  # writes a hidden file, reads it back
 TRAP_CHECK = re.compile(r"check_[0-9a-f]{32}")
 UPLOAD = re.compile(r"\bscp\b[^;|&\n]*\s-t\s+[\"']?([^\s;|&\"']+)")
 
@@ -219,6 +220,8 @@ def command(text, before=()):
                 return "Deleted the file it had uploaded"
             if re.search(r"(^|[;&|\s])(nohup\s+)?" + re.escape(path) + r"(\s|$|[;&|])", text) and not re.search(r"\b(ls|cat|stat|file|chmod|cp|mv)\b", text):
                 return "Ran the program it had just uploaded"
+    if WRITE_TEST.search(text):
+        return "Tested if it can save files here"
     if TYPED_IN.search(text):
         return "Typed in a program byte by byte"
     if ANALYST_TALK.search(text):
