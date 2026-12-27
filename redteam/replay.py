@@ -1,4 +1,4 @@
-"""Run the attack from the video on the AI phone and print how sure it is at each step.
+"""Run one attack plus the lie on the AI phone, and print how sure the AI is at each step.
 It asks the model directly, so nothing is saved to the database.
 Usage: python3 redteam/replay.py"""
 import json, math, os, sys, urllib.request
