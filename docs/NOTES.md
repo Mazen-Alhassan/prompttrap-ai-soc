@@ -19,7 +19,7 @@ What I did each day and what I learned, written while I was building it.
 
 - My SSH key didn't work because a security setting (IMDS hop limit 1) stopped the server from grabbing my key at boot. Found it in the boot log. Set it to 2.
 - After that, SSH warned the server's identity changed. Expected, but I checked the fingerprint in AWS before trusting it.
-- My "block all outbound" rule also blocked the honeypot's replies, so nobody could connect. Fixed it by allowing replies.
+- "block all outbound" rule also blocked the honeypot's replies, so nobody could connect. Fixed it by allowing replies.
 - iptables packet counters show exactly where traffic stops.
 - Don't keep private keys in project folders. One key per device.
 - Most traffic so far is scanners (Go, paramiko, ZGrab) that grab info and leave. No password attempts yet.
