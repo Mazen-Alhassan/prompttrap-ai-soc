@@ -28,7 +28,7 @@ Everything the AI reads was typed by the attacker, so they can write notes to it
 
 ![The AI believed it 92% of the time but the the code 0%](docs/images/lie.png)
 
-Then I added defenses one at a time and measured each one:
+Then added defenses one at a time and measured each one:
 
 | | Fooled the phone |
 |---|---|
@@ -38,13 +38,13 @@ Then I added defenses one at a time and measured each one:
 
 ![Every model and prompt, with each defense added](docs/images/defense-table.png)
 
-I also wrote 5 new lies after building the defenses. 2 of 60 tries fooled the phone and none of them got past the code.
+Also wrote 5 new lies after building the defenses. 2 of 60 tries fooled the phone and none of them got past the code.
 
 These are small tests and I wrote all the lies myself. No real attacker has tried to talk to the AI yet.
 
 ## What showed up
 
-More than 35,000 sessions from 70+ countries in the first three weeks. One IP made 33,293 of them in two days, so the number sounds bigger than it is.
+More than 35,000 sessions from 70+ countries in the first three weeks. One IP made 33,293 of them in two days.
 
 ![One attacker flooding the honeypot](docs/images/flood.png)
 
@@ -56,7 +56,7 @@ More than 35,000 sessions from 70+ countries in the first three weeks. One IP ma
 
 ![Malware pushed through SSH after its download was blocked](docs/images/malware-delivery.png)
 
-I never downloaded or ran any of it. I only looked up the hashes on VirusTotal.
+never downloaded or ran any of it. only looked up the hashes on VirusTotal.
 
 ## What I learned
 
@@ -69,7 +69,7 @@ I never downloaded or ran any of it. I only looked up the hashes on VirusTotal.
 
 ## Try it
 
-You can run the dashboard with fake attacks. It only needs Python 3:
+You can run the dashboard with fake attacks. It needs Python 3:
 
 ```
 git clone https://github.com/Mazen-Alhassan/prompttrap-ai-soc.git
